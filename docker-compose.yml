@@ -1,0 +1,28 @@
+services:
+  canva-service:
+    build: .
+    image: canva-service:local
+    restart: unless-stopped
+    env_file: .env
+    shm_size: "1gb" # Chromium under Xvfb needs real /dev/shm, not the 64mb default.
+    mem_limit: "2g"
+    expose:
+      - "8080" # internal API — reachable only from other containers on canva-net, never published to host
+      - "8081" # admin UI — reachable from Caddy via the proxy network
+    networks:
+      - default   # egress: canva.com, Google Sheets API
+      - canva-net # Bot -> internal API
+      - proxy     # Caddy -> admin UI (:8081 only; Caddy config must not route :8080)
+    volumes:
+      - canva-db:/app/data       # sqlite db
+      - canva-secrets:/app/secrets # encrypted session store
+
+networks:
+  canva-net:
+    external: true
+  proxy:
+    external: true
+
+volumes:
+  canva-db:
+  canva-secrets:
