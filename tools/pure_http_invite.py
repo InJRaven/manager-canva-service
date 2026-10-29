@@ -1,7 +1,8 @@
-"""Pure-Python 100% no-browser Canva brand invite CLI.
+"""Pure-Python Canva brand invite CLI.
 
 Mints Castle.io (`B`, module 236954) and Canva Fingerprint (`F`, module 421141)
-tokens purely in Python (`castle_codec.py`) and executes the 2-step flow:
+tokens purely in Python (`castle_codec.py`), acquires a fresh reCAPTCHA Enterprise
+(`I`) token via CDP if not explicitly provided, and executes the 2-step flow:
   1. POST /_ajax/requestriskscoring/assess -> assessId
   2. POST /_ajax/invitation/brand/invitations/create -> invitation issued
 
@@ -65,8 +66,11 @@ def parse_cookies_input(raw_or_path: str) -> dict[str, str]:
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(
-        description="Pure-Python 100% no-browser Canva invite CLI (Castle B + Fingerprint F)"
+        description="Pure-Python Canva invite CLI (Castle B + Fingerprint F)"
     )
     parser.add_argument("--brand", required=True, help="Canva Brand ID (e.g. BAG6XrpQdbQ)")
     parser.add_argument("--email", required=True, help="Target email to invite")
@@ -110,7 +114,10 @@ def main() -> None:
         json.dumps(
             {
                 "status": status,
-                "accepted": status == 200 and isinstance(resp, dict) and "error" not in resp,
+                "accepted": status == 200
+                and isinstance(resp, dict)
+                and "error" not in resp
+                and resp.get("A?") == "A",
                 "response": resp,
             },
             indent=2,
@@ -121,4 +128,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

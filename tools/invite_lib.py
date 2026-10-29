@@ -3,16 +3,21 @@
 Supports both:
   - Pure-Python headless HTTP flow (`assess_headless`, `create_headless`):
     Mints Castle.io (`B`, module 236954) and Canva Fingerprint (`F`, module 421141)
-    tokens purely in Python (`castle_codec.py`) and executes the 2-step
+    tokens purely in Python (`castle_codec.py`), acquires a fresh reCAPTCHA
+    Enterprise (`I`) token when not explicitly provided, and executes the 2-step
     `requestriskscoring/assess` -> `invitation/brand/invitations/create` flow
-    over plain HTTP (`curl_cffi`, Chrome TLS impersonation) using only cookies.
+    over plain HTTP (`curl_cffi`, Chrome TLS impersonation).
   - Browser-assisted P0 flow (`create`): browser mints the anti-bot token block,
     intercept + abort so the browser never spends it, then replay over HTTP.
   - Plain-HTTP management ops (`pending`, `delete`, `update_role`): no token needed.
 
 Roles: "B" = Team member, "C" = Team brand designer.
 """
+import base64
 import json
+import os
+import random
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -27,6 +32,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PORT = 9333
 BASE = "https://www.canva.com/_ajax"
 PEOPLE_URL = "https://www.canva.com/settings/people"
+RECAPTCHA_SITEKEY = "6LcUC1UrAAAAAAe0KkS8Q6dXNa54krxFy0MEo3-v"
+RECAPTCHA_ACTION = "CREATE_BRAND_INVITATIONS"
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
@@ -44,6 +51,20 @@ def _cookies(ctx):
     return {c["name"]: c["value"] for c in ctx.cookies("https://www.canva.com")}
 
 
+def _decode_cau_user_id(cau_value):
+    """Extract the user ID (`A`) from Canva's Base64-encoded `CAU` cookie JSON."""
+    if not cau_value:
+        return None
+    try:
+        padded = cau_value + "=" * (-len(cau_value) % 4)
+        obj = json.loads(base64.b64decode(padded).decode("utf-8"))
+        if isinstance(obj, dict) and obj.get("A"):
+            return str(obj["A"])
+    except Exception:
+        pass
+    return cau_value
+
+
 def _http(method, path, brand, cookies, *, canva_request, data=None, params=None):
     headers = {
         "x-canva-brand": brand,
@@ -51,11 +72,12 @@ def _http(method, path, brand, cookies, *, canva_request, data=None, params=None
         "x-canva-authz": cookies.get("CAZ", ""),
         "x-canva-app": "home",
         "x-canva-locale": "en",
+        "x-canva-accept-prefix": "no-prefix",
         "user-agent": DEFAULT_UA,
         "referer": PEOPLE_URL,
     }
     if cookies.get("CAU"):
-        headers["x-canva-user"] = cookies["CAU"]
+        headers["x-canva-user"] = _decode_cau_user_id(cookies["CAU"])
         headers["x-canva-active-user"] = cookies["CAU"]
     if data is not None:
         headers["content-type"] = "application/json;charset=UTF-8"
@@ -106,7 +128,103 @@ def update_role(brand, email, role, cookies):
     return r.status_code
 
 
-# --- pure-Python headless assess + create (cookies + curl_cffi only) -------
+# --- pure-Python headless assess + create (cookies + curl_cffi) ------------
+
+def _find_browser_exe():
+    candidates = [
+        os.environ.get("THORIUM_BIN", ""),
+        r"C:\Users\taisa\AppData\Local\Thorium\Application\thorium.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    for p in candidates:
+        if p and Path(p).exists():
+            return p
+    return None
+
+
+def mint_i_token_cdp(
+    action=RECAPTCHA_ACTION,
+    sitekey=RECAPTCHA_SITEKEY,
+    *,
+    port=PORT,
+    auto_launch=True,
+    profile_dir=None,
+    timeout_s=15.0,
+):
+    """Mint a fresh reCAPTCHA Enterprise (`I`) token via CDP `grecaptcha.enterprise.execute`
+    without touching the UI/DOM. If no CDP browser is listening on `port` and `auto_launch=True`,
+    auto-starts Thorium/Chrome with `secrets/acc2_browser_profile` in the background.
+    """
+    js_expr = f"""async () => {{
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {{
+            if (window.grecaptcha && window.grecaptcha.enterprise && window.grecaptcha.enterprise.execute) {{
+                return await window.grecaptcha.enterprise.execute('{sitekey}', {{action: '{action}'}});
+            }}
+            await new Promise(r => setTimeout(r, 150));
+        }}
+        throw new Error('grecaptcha.enterprise not ready on page');
+    }}"""
+
+    p = sync_playwright().start()
+    try:
+        try:
+            browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=2000)
+        except Exception:
+            if not auto_launch:
+                return None
+            exe = _find_browser_exe()
+            if not exe:
+                return None
+            prof = Path(profile_dir) if profile_dir else (ROOT / "secrets" / "acc2_browser_profile")
+            subprocess.Popen(
+                [
+                    exe,
+                    f"--remote-debugging-port={port}",
+                    f"--user-data-dir={prof}",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--window-position=-32000,-32000",
+                    PEOPLE_URL,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            deadline = time.time() + timeout_s
+            browser = None
+            while time.time() < deadline:
+                try:
+                    browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=1500)
+                    break
+                except Exception:
+                    time.sleep(0.4)
+            if browser is None:
+                return None
+
+        ctx = browser.contexts[0]
+        page = None
+        for pg in ctx.pages:
+            if "canva.com" in pg.url:
+                page = pg
+                break
+        if page is None:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(PEOPLE_URL, wait_until="domcontentloaded")
+
+        # Wait until grecaptcha.enterprise is ready
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            try:
+                tok = page.evaluate(js_expr)
+                if tok:
+                    return tok
+            except Exception:
+                time.sleep(0.5)
+        return None
+    finally:
+        p.stop()
+
 
 def build_assess_body(brand, email, role="C", *, b_token, f_token, i_token=None, page_url=PEOPLE_URL):
     """Build the `oYa` JSON body for `POST /_ajax/requestriskscoring/assess`."""
@@ -150,20 +268,31 @@ def build_create_body(brand, email, role="C", *, assess_id, b_token, f_token, pa
     }
 
 
-def assess_headless(brand, email, cookies, *, role="C", i_token=None, init_ts_ms=None):
-    """Run Step 1 (`POST /_ajax/requestriskscoring/assess`) purely in Python without a browser.
+def assess_headless(
+    brand,
+    email,
+    cookies,
+    *,
+    role="C",
+    i_token=None,
+    init_ts_ms=None,
+    b_token=None,
+    f_token=None,
+):
+    """Run Step 1 (`POST /_ajax/requestriskscoring/assess`) in Python.
 
     Returns `(status_code, parsed_json, assess_id, init_ts_ms)`.
     When accepted by Canva RRS, `parsed_json.get("A") == "B"` and `assess_id == parsed_json.get("F")`.
     """
     cid = cookies.get("__cuid")
     now_ms = int(time.time() * 1000)
-    use_init_ts = init_ts_ms if init_ts_ms is not None else (now_ms - 7800)
+    use_init_ts = init_ts_ms if init_ts_ms is not None else (now_ms - 11050)
 
-    b_tok = mint_castle_token(cid=cid, init_ts_ms=use_init_ts, mint_ts_ms=now_ms, warm=True)
-    f_tok = mint_f_token(cid=cid, ts_ms=now_ms)
+    use_i = i_token if i_token is not None else mint_i_token_cdp()
+    b_tok = b_token or mint_castle_token(cid=cid, init_ts_ms=use_init_ts, mint_ts_ms=now_ms, warm=True)
+    f_tok = f_token or mint_f_token(cid=cid, ts_ms=now_ms)
     body = build_assess_body(
-        brand, email, role, b_token=b_tok, f_token=f_tok, i_token=i_token
+        brand, email, role, b_token=b_tok, f_token=f_tok, i_token=use_i
     )
     r = _http(
         "POST",
@@ -179,26 +308,54 @@ def assess_headless(brand, email, cookies, *, role="C", i_token=None, init_ts_ms
 
 
 def create_headless(brand, email, cookies, *, role="C", i_token=None):
-    """Run the complete 2-step invite flow (`assess` -> `create`) in pure Python using only cookies.
+    """Run the complete 2-step invite flow (`assess` -> `create`) in Python.
 
-    1. Mints `(B1, F1)` in Python and calls `POST /_ajax/requestriskscoring/assess`.
-    2. Mints `(B2, F2)` sharing the same page `init_ts_ms` and `__cuid` and calls
-       `POST /_ajax/invitation/brand/invitations/create` with the returned `assessId`.
+    Matches Canva's `PXS.dPj` / `D8p.CB` (modules 681408 / 669155):
+      1. `g = [o4e(B2), Dmi(F1)]` starts concurrently right before `pHp` (`assess`),
+         so `B1` (`assess`) and `B2` (`create`) share the exact same `init_ts_ms` and
+         in-memory DOM/behavioral buffer (`rng` seed), with `mint_ts(B2) = mint_ts(B1) - 2ms`,
+         and both requests carry the identical cached `F1` fingerprint string.
+      2. Calls `POST /_ajax/requestriskscoring/assess` with `(B1, F1, I)` -> `assessId`.
+      3. Calls `POST /_ajax/invitation/brand/invitations/create` with `(B2, F1, assessId)`.
 
     Returns `(status_code, parsed_body)`.
     """
-    a_status, a_body, assess_id, init_ts_ms = assess_headless(
-        brand, email, cookies, role=role, i_token=i_token
+    cid = cookies.get("__cuid")
+    use_i = i_token if i_token is not None else mint_i_token_cdp()
+
+    now_ms = int(time.time() * 1000)
+    init_ts_ms = now_ms - 11050
+    seed = random.randrange(1 << 30)
+
+    # Shared cached F token (module 421141 caches the promise across assess & create)
+    f_shared = mint_f_token(cid=cid, ts_ms=now_ms - 5, rng=random.Random(seed))
+    # B2 (for create) is initiated ~2ms before B1 (for assess) on the same page state
+    b2 = mint_castle_token(
+        cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms - 2, warm=True, rng=random.Random(seed)
+    )
+    b1 = mint_castle_token(
+        cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True, rng=random.Random(seed)
+    )
+
+    a_status, a_body, assess_id, _ = assess_headless(
+        brand,
+        email,
+        cookies,
+        role=role,
+        i_token=use_i,
+        init_ts_ms=init_ts_ms,
+        b_token=b1,
+        f_token=f_shared,
     )
     if a_status != 200 or not assess_id:
-        return a_status, {"error": "assess_rejected", "assess_status": a_status, "assess_response": a_body}
+        return a_status, {
+            "error": "assess_rejected",
+            "assess_status": a_status,
+            "assess_response": a_body,
+        }
 
-    cid = cookies.get("__cuid")
-    now_ms = int(time.time() * 1000)
-    b2 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True)
-    f2 = mint_f_token(cid=cid, ts_ms=now_ms)
     create_body = build_create_body(
-        brand, email, role, assess_id=assess_id, b_token=b2, f_token=f2
+        brand, email, role, assess_id=assess_id, b_token=b2, f_token=f_shared
     )
     r = _http(
         "POST",
@@ -208,7 +365,14 @@ def create_headless(brand, email, cookies, *, role="C", i_token=None):
         canva_request="createbrandinvitations",
         data=json.dumps(create_body, separators=(",", ":")),
     )
-    return r.status_code, _unwrap(r.text)
+    parsed = _unwrap(r.text) or {}
+    if r.status_code != 200 or parsed.get("A?") != "A":
+        return r.status_code, {
+            "error": "create_rejected",
+            "create_status": r.status_code,
+            "create_response": parsed,
+        }
+    return r.status_code, parsed
 
 
 # --- create: browser mints token, plain HTTP sends ------------------------

@@ -12,10 +12,10 @@ Mọi phần của [PLAN_CANVA_AUTO_INVITE_v7.md](./PLAN_CANVA_AUTO_INVITE_v7.md
 
 | # | v8 chốt | v9 chứng minh & giải quyết | v9 chốt |
 |---|---|---|---|
-| **D1** | `create invite` bắt buộc mở browser để mint token `"B"`, intercept + abort rồi replay qua `curl_cffi` | Đã reverse-engineer 100% giao thức nhị phân, XXTEA, XOR và 5 bucket TLV của Castle (`236954`) + Fingerprint (`421141`). Đúc trực tiếp `"B"` và `"F"` trong Python chỉ từ cookie `__cuid`. | **Đường chính:** `create_headless(brand, email, cookies, role="C")` chạy **100% HTTP thuần (`curl_cffi`) + cookies**, không cần mở trình duyệt, không cần Node/jsdom. Giữ `create(page, ctx, ...)` làm fallback dự phòng. |
+| **D1** | `create invite` bắt buộc mở browser để mint token `"B"`, intercept + abort rồi replay qua `curl_cffi` | Đã reverse-engineer 100% giao thức nhị phân, XXTEA, XOR và 5 bucket TLV của Castle (`236954`) + Fingerprint (`421141`). Đúc trực tiếp `"B"` và `"F"` trong Python chỉ từ cookie `__cuid`. | **Đường chính:** `create_headless(brand, email, cookies, role="C")` chạy **HTTP thuần (`curl_cffi`) + cookies** (tự động lấy token `"I"` ngầm qua CDP `< 200 ms` mà không đụng UI/DOM). Giữ `create(page, ctx, ...)` làm fallback dự phòng. |
 | **D2** | Tại sao Node/jsdom ở v8 chỉ ra token `808`–`1078` byte và bị RRS (`A:"C"`)? | Trong jsdom thiếu WebGL, Canvas 2D thực, AudioContext, WebGPU, SpeechSynthesis, Web Worker, `window.chrome` $\to$ hàng loạt field TLV trong `sL[0..4]` bị rơi và cờ phát hiện giả lập bật. | Dùng Golden Profile Chrome 156 (`tools/castle_chrome_profile.json`) kết hợp bộ mã hóa động `tools/castle_codec.py` tái mã hóa chuỗi XXTEA theo `init_ts_ms` mới và co giãn thông số hành vi chuột/phím `xv()`. |
 | **D3** | Tại sao `p0_fp_spoof_test.py` ở v8 tưởng rằng fingerprint chỉ là "cosmetic"? | `SPOOF_JS` chạy **4 giây sau** `DOMContentLoaded`, khi `configure({ pk })` của Castle đã thu thập và cache xong `sL[0..4]` trong RAM. | Bắt buộc giữ nguyên vẹn 5 bucket phần cứng Chrome 156 và 5 bất biến chéo (Cross-Field Invariants) khi đúc `"B"` và `"F"`. |
-| **D4** | Concurrency phụ thuộc vào `CANVA_BROWSER_CONCURRENCY` và browser lock khi mint | Đúc `"B"` + `"F"` trong Python tốn `< 2 ms` CPU, không dùng DOM/tab trình duyệt. | Không còn browser lock trên đường chính. Chỉ giữ **per-account rate-limit lock** khi gọi cặp HTTP `assess` $\to$ `create`. |
+| **D4** | Concurrency phụ thuộc vào `CANVA_BROWSER_CONCURRENCY` và browser lock khi mint | Đúc `"B"` + `"F"` trong Python tốn `< 2 ms` CPU, không dùng DOM/tab trình duyệt. | Không còn browser UI lock trên đường chính. Chỉ giữ **per-account rate-limit lock** khi gọi cặp HTTP `assess` $\to$ `create`. |
 
 ---
 
@@ -113,33 +113,75 @@ Bộ đúc trong `tools/castle_codec.py` đảm bảo tự động **6 bất bi�
   - Thay vì giữ cố định mảng `xv()` 224 byte, mỗi lần đúc token `"B"` sẽ biến thiên các nhóm chỉ số thống kê chuột & phím theo hệ số tương quan (`vel_scale`, `dist_scale`, `key_scale`) kết hợp nhiễu vi mô ($\pm 1.5\%$), nhờ đó **bảo toàn tuyệt đối thứ tự phân vị toán học** ($\text{min} \le \text{median} \le p_{90} \le p_{95} \le p_{99} \le \text{max}$) và bất đẳng thức thời gian ($0 < \text{first\_ev} < \text{Kl.bn} < \text{Kl.wn} \le \Delta t$).
   - Làm nhiễu nhẹ bộ đếm sự kiện `Ws()` (11 byte) tương ứng với thời lượng phiên trên trang.
 
-
 ---
 
-## 4. Ghi đè §2 của v8 — Luồng Worker Invite Thuần Python (`create_headless`)
+## 4. Ghi đè §2 của v8 — Luồng Worker Invite (`create_headless`) & 3 Bất Biến RRS Giữa `assess` $\leftrightarrow$ `create`
 
-Thay vì mở trình duyệt ở bước 7'–8' của v8, worker thực hiện **2 bước HTTP thuần** qua `invite_lib.create_headless(brand, email, cookies, role="C")`:
+### 4.1. Phân tích Nguyên nhân Gốc rễ Lỗi `assess_rejected` / `create_rejected` (Bản vá v9.1)
+
+Qua đối chiếu thực nghiệm trên tài khoản thật (`acc2`, brand `BAG6XrpQdbQ`) cùng giải mã cặp request `assess` + `invitations/create` trong `secrets/p0_net/acc2_invite*.json` và JS bundle của Canva (`mod_681408.js`, `mod_669155.js`, `mod_327285.js`), Canva RRS áp dụng **3 chốt kiểm tra bắt buộc** sau:
+
+1. **Bất biến Header `x-canva-user` vs `x-canva-active-user` (Tránh HTTP `403 forbidden`):**
+   - Cookie `CAU` là chuỗi Base64 chứa JSON: `{"A": "<user_id>", "B": "<brand_id>"}` (ví dụ `{"A": "UAG6Xtp6OhA", "B": "BAG6XrpQdbQ"}`).
+   - Header `x-canva-active-user` nhận nguyên chuỗi Base64 `CAU`, nhưng **`x-canva-user` bắt buộc phải là User ID đã giải mã (`cau_json["A"]`, tức `"UAG6Xtp6OhA"`)** kèm `"x-canva-accept-prefix": "no-prefix"`. Nếu truyền nguyên chuỗi Base64 `CAU` vào `x-canva-user`, endpoint `/_ajax/invitation/brand/invitations/create` lập tức trả về `403 {"statusCode":403,"error":"forbidden"}`.
+
+2. **Bất biến Đồng bộ Chéo Cặp Token `(B1, F1)` của `assess` và `(B2, F1)` của `create` (Tránh `create_rejected` / `RRS` ở bước 2):**
+   - Trong bundle của Canva (`PXS.dPj` ở `mod_669155.js` và `CB` ở `mod_681408.js`):
+     ```js
+     let g = [this.o4e({action: e, parentSpan: d}), this.Dmi({parentSpan: d})];
+     h ||= await this.pHp({store: a, I9a: b, dhh: c, parentSpan: d}); // Gọi requestriskscoring/assess
+     let k = (await Promise.all(g)).filter(__c.Wa);
+     return Xb(this.$sb(k, h.vna));
+     ```
+   - Mảng Promise `g` (đúc `B2` cho `create` và lấy `F`) được khởi chạy **ngay trước khi** gọi `await this.pHp(...)` (`assess` — đúc `B1` và lấy `F`). Hệ quả là máy chủ Canva RRS kiểm tra chéo giữa request `assess` (gắn với `assessId`) và request `invitations/create`:
+     - **Chuỗi `F` trong `assess` và `F` trong `create` phải giống hệt nhau 100% (`F2 === F1`)** vì `this.Dmi()` (module `421141`) trả về cùng một Promise `F` đã cache trên trang. Nếu gọi `mint_f_token()` 2 lần riêng biệt tạo ra 2 chuỗi `F1 != F2` khác timestamp/permutation, bước `create` sẽ bị từ chối với `{"A?": "B", "A": "G", "B": "We can’t send your invitations for security reasons... RRS-..."}`.
+     - **`B2` (`create`) và `B1` (`assess`) được đúc đồng thời trên cùng một trạng thái bộ nhớ trang:** cả hai có cùng `init_ts_ms`, cùng danh sách sự kiện DOM `events`, cùng vector hành vi chuột/phím 224-byte `behavior.xv` (tức dùng chung seed `rng`), và mốc thời gian đúc của `B2` sớm hơn `B1` đúng ~2ms (`mint_ts_ms(B2) = mint_ts_ms(B1) - 2`). Nếu đợi `assess` trả về sau ~400ms mới đúc `B2` với vector `xv` khác, RRS sẽ phát hiện lệch pha và trả về `create_rejected`.
+
+3. **Bất biến Token `"I"` (reCAPTCHA Enterprise) cho hành động `CREATE_BRAND_INVITATIONS`:**
+   - Cấu hình `/_ajax/requestriskscoring/config/actions` của Canva quy định cho `CREATE_BRAND_INVITATIONS`:
+     `{"A": [{"A": "B", "B": false}, {"A": "I", "B": false}, {"A": "F", "B": true}]}` (trong đó `"B": false` nghĩa là `optional: false` — bắt buộc).
+   - Hàm `mint_i_token_cdp()` trong `tools/invite_lib.py` tự động lấy token `"I"` tươi trong `< 200 ms` qua `window.grecaptcha.enterprise.execute('6LcUC1UrAAAAAAe0KkS8Q6dXNa54krxFy0MEo3-v', {action: 'CREATE_BRAND_INVITATIONS'})` trên phiên CDP ẩn mà hoàn toàn không cần thao tác DOM/UI (và tự động khởi chạy ngầm Thorium profile nếu cổng CDP `9333` chưa mở).
+
+### 4.2. Quy trình Thực thi Chuẩn trong `invite_lib.create_headless(brand, email, cookies, role="C")`
 
 ```text
-7''. ASSESS (HTTP thuần — curl_cffi, impersonate="chrome"):
-    - Lấy cid = cookies.get("__cuid"), đặt init_ts_ms = now_ms - random(5200..14500)
-    - Đúc B1 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True)
-    - Đúc F1 = mint_f_token(cid=cid, ts_ms=now_ms)
+7''. CHUẨN BỊ TOKEN ĐỒNG THỜI (Khớp 1:1 với mod_681408.js):
+    - Giải mã CAU cookie -> lấy user_id = json.loads(b64decode(CAU))["A"] cho header x-canva-user
+    - Lấy cid = cookies.get("__cuid"), now_ms = int(time.time() * 1000), init_ts_ms = now_ms - 11050
+    - Khởi tạo seed chung: seed = random.randrange(1 << 30)
+    - Đúc F dùng chung: f_shared = mint_f_token(cid=cid, ts_ms=now_ms - 5, rng=Random(seed))
+    - Đúc B2 (cho create): b2 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms - 2, warm=True, rng=Random(seed))
+    - Đúc B1 (cho assess): b1 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True, rng=Random(seed))
+    - Lấy I token: use_i = i_token or mint_i_token_cdp()
+
+8''. BƯỚC 1 — ASSESS (HTTP thuần — curl_cffi, impersonate="chrome"):
     - POST https://www.canva.com/_ajax/requestriskscoring/assess
-      Header: x-canva-request: assess, x-canva-brand: <brand>, x-canva-authz: <CAZ>
+      Header:
+        x-canva-request: assess
+        x-canva-brand: <brand>
+        x-canva-authz: <CAZ>
+        x-canva-user: <CAU.A>
+        x-canva-active-user: <CAU>
+        x-canva-accept-prefix: no-prefix
       Body:
         {
           "C": {"A?": "W", "B2": brand, "B3": [{"B8": {"B": email}, "B9": role}], "B4": true},
-          "G": {"B": [{"A": "B", "B": B1}, {"A": "F", "B": F1}], "F": "https://www.canva.com/settings/people"}
+          "G": {
+            "B": [{"A": "B", "B": b1}, {"A": "F", "B": f_shared}, {"A": "I", "B": use_i}],
+            "F": "https://www.canva.com/settings/people"
+          }
         }
     - Kiểm tra response: parsed["A"] == "B" -> lấy assess_id = parsed["F"]
 
-8''. CREATE (HTTP thuần — curl_cffi, impersonate="chrome"):
-    - Đúc B2 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now2_ms, warm=True)
-      (giữ cùng init_ts_ms với B1 vì cùng 1 trang /settings/people)
-    - Đúc F2 = mint_f_token(cid=cid, ts_ms=now2_ms)
+9''. BƯỚC 2 — CREATE (HTTP thuần — curl_cffi, impersonate="chrome"):
     - POST https://www.canva.com/_ajax/invitation/brand/invitations/create
-      Header: x-canva-request: createbrandinvitations, x-canva-brand: <brand>, x-canva-authz: <CAZ>
+      Header:
+        x-canva-request: createbrandinvitations
+        x-canva-brand: <brand>
+        x-canva-authz: <CAZ>
+        x-canva-user: <CAU.A>
+        x-canva-active-user: <CAU>
+        x-canva-accept-prefix: no-prefix
       Body:
         {
           "K": brand,
@@ -147,27 +189,26 @@ Thay vì mở trình duyệt ở bước 7'–8' của v8, worker thực hiện 
           "A": [{"A": email, "B": role}],
           "B": true,
           "D": {
-            "B": [{"A": "B", "B": B2}, {"A": "F", "B": F2}],
+            "B": [{"A": "B", "B": b2}, {"A": "F", "B": f_shared}],
             "F": "https://www.canva.com/settings/people",
             "G": assess_id
           }
         }
+    - Kiểm tra response: status == 200 và parsed.get("A?") == "A" (nếu parsed.get("A?") == "B" là lỗi RRS -> trả về create_rejected).
 ```
-
-> **Fallback dự phòng:** Nếu một tài khoản hoặc IP bị Canva bật cờ yêu cầu thêm reCAPTCHA Enterprise (`"I"`) hoặc step-up challenge ở bước `/assess`, worker có thể truyền `i_token` vào `create_headless(..., i_token=...)` hoặc chuyển sang hàm dự phòng `invite_lib.create(page, ctx, brand, email, role="C")` qua CDP.
 
 ---
 
-## 5. Hợp đồng thư viện & CLI (Cập nhật §5 của v8)
+## 5. Hợp đồng thư viện & CLI (Cập nhật §5 của v8 & v9.1)
 
-| File / Hàm | Browser? | Mô tả | Trạng thái |
+| File / Hàm | Browser UI? | Mô tả | Trạng thái |
 |---|---|---|---|
 | `tools/castle_codec.py :: mint_castle_token()` | **Không** | Đúc token `"B"` (Castle.io ~2022 chars) thuần Python | ✅ Unit-tested (bit-exact round-trip) |
 | `tools/castle_codec.py :: mint_f_token()` | **Không** | Đúc token `"F"` (Canva Fingerprint ~8188 chars) thuần Python | ✅ Unit-tested (bit-exact round-trip) |
-| `tools/invite_lib.py :: assess_headless()` | **Không** | Bước 1: `POST /_ajax/requestriskscoring/assess` lấy `assessId` | ✅ |
-| `tools/invite_lib.py :: create_headless()` | **Không** | Bước 1 + Bước 2: `assess` $\to$ `invitations/create` chỉ bằng cookies | ✅ |
-| `tools/invite_lib.py :: create()` | Có (CDP) | Đường fallback: mint trong browser (intercept+abort) $\to$ POST HTTP | ✅ |
+| `tools/invite_lib.py :: mint_i_token_cdp()` | CDP ngầm (0 UI) | Lấy token `"I"` (`grecaptcha.enterprise.execute`) trong `<200ms`, tự bật ngầm trình duyệt nếu cần | ✅ Verified E2E |
+| `tools/invite_lib.py :: assess_headless()` | **Không UI** | Bước 1: `POST /_ajax/requestriskscoring/assess` lấy `assessId` (`A == "B"`) | ✅ Verified E2E |
+| `tools/invite_lib.py :: create_headless()` | **Không UI** | Bước 1 + Bước 2: Đồng bộ `(B1, B2, F_shared, I)` $\to$ `assess` $\to$ `invitations/create` (`A? == "A"`) | ✅ Verified E2E (`200 OK`) |
+| `tools/invite_lib.py :: create()` | Có (CDP UI) | Đường fallback: mở dialog trong browser (intercept+abort) $\to$ POST HTTP | ✅ |
 | `tools/invite_lib.py :: pending / delete / update_role` | **Không** | Quản lý lời mời qua HTTP thuần | ✅ |
-| `tools/pure_http_invite.py` | **Không** | CLI mời trực tiếp từ file cookie / Cookie header | ✅ |
+| `tools/pure_http_invite.py` | **Không UI** | CLI mời trực tiếp từ file cookie / Cookie header, hỗ trợ UTF-8 stdout trên Windows | ✅ Verified E2E |
 | `tools/mint_b.py` / `tools/mint_f.py` | **Không** | CLI đúc / giải mã / kiểm tra token `"B"` và `"F"` | ✅ |
-
