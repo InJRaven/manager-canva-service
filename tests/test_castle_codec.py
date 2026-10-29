@@ -216,3 +216,63 @@ def test_headless_payload_builders_and_cookie_parser() -> None:
     assert ck["CAZ"] == "auth123"
     assert ck["__cuid"] == "0123456789abcdef0123456789abcdef"
 
+
+def test_per_account_persona_and_per_request_behavioral_jitter() -> None:
+    import json
+
+    cid_a = "11111111222243338444555566667777"
+    cid_b = "99999999888847778666555544443333"
+    ts_ms = 1793250000123
+
+    # 1. Same account (cid_a) across 2 requests:
+    #    - Identical hardware persona in both B and F
+    #    - Different behavioral trajectory (xv_raw_hex & Ws) per request
+    b_a1 = cc.mint_castle_token(cid=cid_a, mint_ts_ms=ts_ms, page_age_ms=8200, rng=random.Random(101))
+    b_a2 = cc.mint_castle_token(cid=cid_a, mint_ts_ms=ts_ms + 400, page_age_ms=8600, rng=random.Random(202))
+    f_a1 = cc.mint_f_token(cid=cid_a, ts_ms=ts_ms, rng=random.Random(101))
+
+    dec_ba1 = cc.decode_castle_token(b_a1)
+    dec_ba2 = cc.decode_castle_token(b_a2)
+    dec_fa1 = cc.decode_f_token(f_a1)
+
+    b0_a1 = {e["field_id"]: e["value"] for e in dec_ba1["buckets"][0]["entries"]}
+    b0_a2 = {e["field_id"]: e["value"] for e in dec_ba2["buckets"][0]["entries"]}
+    b2_a1 = {e["field_id"]: e["value"] for e in dec_ba1["buckets"][2]["entries"]}
+    b2_a2 = {e["field_id"]: e["value"] for e in dec_ba2["buckets"][2]["entries"]}
+
+    # Hardware persists across requests for the same account
+    assert b0_a1[19] == b0_a2[19]  # GPU renderer
+    assert b0_a1[6] == b0_a2[6]    # CPU cores
+    assert b0_a1[3] == b0_a2[3]    # RAM GB
+    assert b0_a1[13] == b0_a2[13]  # Canvas text hash
+    assert b0_a1[18] == b0_a2[18]  # Canvas circles hash
+    assert b0_a1[4] == b0_a2[4]    # Screen dims
+    assert b2_a1[18] == b2_a2[18]  # Window inner/outer dims
+    # Synchronized between B and F
+    assert json.loads(dec_fa1["raw_strings"][24])[1] == b0_a1[19]
+    assert json.loads(dec_fa1["raw_strings"][8]) == b0_a1[6]
+    assert json.loads(dec_fa1["raw_strings"][9]) == b0_a1[3]
+
+    # Behavior xv() differs per request while respecting quantile ordering
+    assert dec_ba1["behavior"]["xv_raw_hex"] != dec_ba2["behavior"]["xv_raw_hex"]
+    xv_a1 = dec_ba1["behavior"]["xv_decoded"]
+    assert 0 < xv_a1[6] < xv_a1[53] < xv_a1[54] <= 8200
+
+    # 2. Different accounts (cid_a vs cid_b) get distinct hardware fingerprints
+    b_b1 = cc.mint_castle_token(cid=cid_b, mint_ts_ms=ts_ms, page_age_ms=8200, rng=random.Random(303))
+    f_b1 = cc.mint_f_token(cid=cid_b, ts_ms=ts_ms, rng=random.Random(303))
+    dec_bb1 = cc.decode_castle_token(b_b1)
+    dec_fb1 = cc.decode_f_token(f_b1)
+    b0_b1 = {e["field_id"]: e["value"] for e in dec_bb1["buckets"][0]["entries"]}
+    b2_b1 = {e["field_id"]: e["value"] for e in dec_bb1["buckets"][2]["entries"]}
+
+    assert b0_a1[13] != b0_b1[13]  # Distinct Canvas text hash
+    assert b0_a1[18] != b0_b1[18]  # Distinct Canvas circles hash
+    assert dec_fa1["raw_strings"][25] != dec_fb1["raw_strings"][25]  # Distinct F Canvas SHA-256
+    assert dec_fa1["raw_strings"][1] != dec_fb1["raw_strings"][1]    # Distinct Audio triangle sum
+
+    # Engine-level V8 constants remain untouched
+    assert b0_b1[22] == 33    # Cp_evalToStringLen
+    assert b2_b1[23] == 58.0  # Fm_mathTrigFingerprint_RL
+
+

@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import copy
 import datetime
+import hashlib
 import json
 import math
 import random
@@ -1068,6 +1069,246 @@ def generate_castle_cid(rng: random.Random | None = None) -> str:
     return "".join(chars)
 
 
+# Curated real Windows Direct3D11 ANGLE GPU strings + matching WebGPU architectures
+HARDWARE_GPU_POOL: list[tuple[str, str, str]] = [
+    (
+        "Google Inc. (Intel)",
+        "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E92) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "gen-9",
+    ),
+    (
+        "Google Inc. (Intel)",
+        "ANGLE (Intel, Intel(R) UHD Graphics 730 (0x00004692) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "gen-12lp",
+    ),
+    (
+        "Google Inc. (Intel)",
+        "ANGLE (Intel, Intel(R) UHD Graphics 770 (0x00004680) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "gen-12lp",
+    ),
+    (
+        "Google Inc. (Intel)",
+        "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "gen-12lp",
+    ),
+    (
+        "Google Inc. (NVIDIA)",
+        "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F82) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "turing",
+    ),
+    (
+        "Google Inc. (NVIDIA)",
+        "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "ampere",
+    ),
+    (
+        "Google Inc. (NVIDIA)",
+        "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (0x00002484) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "ampere",
+    ),
+    (
+        "Google Inc. (NVIDIA)",
+        "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "ada",
+    ),
+    (
+        "Google Inc. (AMD)",
+        "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "GCN-5",
+    ),
+    (
+        "Google Inc. (AMD)",
+        "ANGLE (AMD, AMD Radeon RX 6600 (0x000073FF) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "rdna-2",
+    ),
+]
+
+# Curated realistic (hardwareConcurrency, deviceMemory_GB) pairs
+# Note: Chromium caps navigator.deviceMemory at 8 (or 16) GB and Castle encodes it
+# as WT_FLOAT10 (1 byte = round(val * 10) & 0xFF, max 25.5).
+HARDWARE_CPU_RAM_POOL: list[tuple[int, int]] = [
+    (8, 8),
+    (8, 16),
+    (12, 8),
+    (12, 16),
+    (16, 16),
+    (20, 16),
+    (24, 16),
+]
+
+# Curated realistic Windows desktop (screen_w, screen_h, avail_h, inner_w, outer_w, inner_h, outer_h)
+HARDWARE_SCREEN_POOL: list[tuple[int, int, int, int, int, int, int]] = [
+    (1920, 1080, 1032, 1904, 1920, 929, 1080),
+    (1920, 1080, 1040, 1904, 1920, 937, 1080),
+    (2560, 1440, 1392, 2544, 2560, 1289, 1440),
+    (1536, 864, 816, 1520, 1536, 713, 864),
+    (1366, 768, 720, 1350, 1366, 617, 768),
+]
+
+
+def derive_account_persona(cid: str) -> dict[str, Any]:
+    """Derive a deterministic, physically realistic hardware persona from `cid` (`__cuid`).
+
+    Guarantees that:
+      1. The same Canva account (`__cuid`) always reports the exact same GPU, CPU cores,
+         RAM, screen/window dimensions, Canvas hashes, Audio sum, and storage UUIDs
+         across every invite (zero intra-account device churn).
+      2. Different Canva accounts (`__cuid`s) receive distinct hardware personas
+         (eliminating inter-account fingerprint clustering).
+      3. Both Castle (`B`) and Canva Fingerprint (`F`) stay 100% synchronized.
+    """
+    clean_cid = cid.replace("-", "").lower()
+    seed_bytes = hashlib.sha256(f"castle-persona-v1:{clean_cid}".encode("utf-8")).digest()
+    prng = random.Random(int.from_bytes(seed_bytes[:8], "big"))
+
+    webgl_vendor, webgl_renderer, webgpu_arch = prng.choice(HARDWARE_GPU_POOL)
+    cores, mem_gb = prng.choice(HARDWARE_CPU_RAM_POOL)
+    sw, sh, avail_h, in_w, out_w, in_h, out_h = prng.choice(HARDWARE_SCREEN_POOL)
+
+    canvas_text_hash = f"{prng.getrandbits(32):08x}"
+    canvas_circles_hash = f"{prng.getrandbits(32):08x}"
+    tm1 = round(1879048.192 + prng.randint(-1500, 1500) * 0.125, 3)
+    tm2 = round(3427515.704 + prng.randint(-2500, 2500) * 0.125, 3)
+    audio_base_latency = prng.randint(2550, 2950)
+
+    offline_audio_sum = 111.12097277571843 + prng.uniform(-0.085, 0.085)
+    c1_h1 = prng.randint(-2000000000, 2000000000)
+    c1_h2 = prng.randint(-2000000000, 2000000000)
+    c2_sha1 = hashlib.sha256(f"c2-1:{clean_cid}".encode("utf-8")).hexdigest()
+    c2_sha2 = hashlib.sha256(f"c2-2:{clean_cid}".encode("utf-8")).hexdigest()
+
+    idb_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"canva-rrs-idb-{clean_cid}"))
+    ls_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"canva-rrsid-{clean_cid}"))
+
+    return {
+        "cid": clean_cid,
+        "webgl_vendor": webgl_vendor,
+        "webgl_renderer": webgl_renderer,
+        "webgpu_arch": webgpu_arch,
+        "hardware_concurrency": cores,
+        "device_memory": mem_gb,
+        "screen_dims_b": [sw, sw, sh, avail_h],
+        "screen_dims_f": [sw, sh, sw, avail_h],
+        "window_dims": [in_w, out_w, in_h, out_h],
+        "outer_minus_inner": [out_w - in_w, out_h - in_h],
+        "canvas_text_hash": canvas_text_hash,
+        "canvas_circles_hash": canvas_circles_hash,
+        "text_metrics_samples": [tm1, tm2],
+        "audio_base_latency": audio_base_latency,
+        "offline_audio_sum": offline_audio_sum,
+        "canvas1_hashes_f": [False, c1_h1, c1_h2],
+        "canvas2_sha256_f": [False, c2_sha1, c2_sha2],
+        "rrs_idb_id": idb_uuid,
+        "rrsid": ls_uuid,
+    }
+
+
+def apply_account_persona_to_castle_spec(spec: dict[str, Any], persona: dict[str, Any]) -> None:
+    """Apply a deterministic hardware persona to a Castle (`B`) token specification in-place."""
+    buckets = spec["buckets"]
+    b0 = buckets.get(0) or buckets.get("0")
+    for entry in b0["entries"]:
+        fid = int(entry["field_id"])
+        if fid == 3:
+            entry["value"] = float(persona["device_memory"])
+        elif fid == 4:
+            entry["value"] = list(persona["screen_dims_b"])
+        elif fid == 6:
+            entry["value"] = int(persona["hardware_concurrency"])
+        elif fid == 13:
+            entry["value"] = str(persona["canvas_text_hash"])
+        elif fid == 18:
+            entry["value"] = str(persona["canvas_circles_hash"])
+        elif fid == 19:
+            entry["value"] = str(persona["webgl_renderer"])
+
+    b1 = buckets.get(1) or buckets.get("1")
+    for entry in b1["entries"]:
+        if int(entry["field_id"]) == 24:
+            entry["value"] = list(persona["outer_minus_inner"])
+
+    b2 = buckets.get(2) or buckets.get("2")
+    for entry in b2["entries"]:
+        fid = int(entry["field_id"])
+        if fid == 11:
+            entry["value"] = int(persona["audio_base_latency"])
+        elif fid == 16:
+            entry["value"] = list(persona["text_metrics_samples"])
+        elif fid == 18:
+            entry["value"] = list(persona["window_dims"])
+
+    b3 = buckets.get(3) or buckets.get("3")
+    for entry in b3["entries"]:
+        fid = int(entry["field_id"])
+        if fid == 2:
+            entry["value"] = str(persona["webgpu_arch"])
+        elif fid == 26:
+            entry["value"] = str(persona["webgl_renderer"])
+
+
+def jitter_behavior_xv_ws(
+    beh: dict[str, Any],
+    delta_ms: int,
+    rng: random.Random,
+) -> None:
+    """Apply organic per-request human jitter to the 224 `xv()` minifloats and 11 `Ws()` counts.
+
+    Preserves all internal mathematical invariants:
+      - `0 < first_ev_ms < Kl.bn (xv[53]) < Kl.wn (xv[54]) <= delta_ms`
+      - Correlated percentile / min-mean-max groups scale together so monotonicity holds
+      - `pu` ratios stay in `[0.0625, 1.0]` and `du` metrics stay `>= 1.125`
+    """
+    xv_dec = list(beh["xv_decoded"])
+
+    # 1. Scale performance.now() timestamps to fit [0, delta_ms]
+    first_ev_ms = max(120.0, min(delta_ms * 0.36, delta_ms - 450.0)) * rng.uniform(0.92, 1.08)
+    bn_ms = max(first_ev_ms + 45.0, delta_ms * 0.46 * rng.uniform(0.93, 1.07))
+    wn_ms = max(bn_ms + 90.0, min(delta_ms - 35.0, delta_ms * 0.91 * rng.uniform(0.95, 1.03)))
+
+    # 2. Group scale factors to preserve min <= median <= p90 <= p95 <= p99 <= max
+    vel_scale = rng.uniform(0.86, 1.16)
+    dist_scale = rng.uniform(0.85, 1.18)
+    key_scale = rng.uniform(0.88, 1.14)
+
+    for idx, val in enumerate(xv_dec):
+        if val is None or idx in XV_PERF_NOW_INDICES:
+            continue
+        # Clamped floor constants (0.0 or 1/16 = 0.0625 in tail 212..223) stay stable
+        if val == 0.0 or idx >= 212:
+            continue
+        if val > 1.0:
+            # du minifloat (> 1.0): scale by correlated group + subtle individual jitter
+            grp = vel_scale if idx < 110 else (dist_scale if idx < 175 else key_scale)
+            new_val = val * grp * rng.uniform(0.97, 1.03)
+            xv_dec[idx] = max(1.125, min(65500.0, new_val))
+        else:
+            # pu minifloat (in (0, 1.0]): subtle jitter within [0.0625, 1.0]
+            if val < 1.0:
+                new_val = val * rng.uniform(0.90, 1.10)
+                xv_dec[idx] = max(0.0625, min(0.9375, new_val))
+
+    for idx in (6, 202, 203, 205, 206, 207, 208, 210, 211):
+        if idx < len(xv_dec) and xv_dec[idx] is not None:
+            xv_dec[idx] = first_ev_ms
+    if len(xv_dec) > 54:
+        xv_dec[53] = bn_ms
+        xv_dec[54] = wn_ms
+
+    beh["xv_decoded"] = xv_dec
+    beh["reencode_xv"] = True
+
+    # 3. Jitter Ws() log2 event counters (keydowns, keyups, clicks=2, mousemoves, focus)
+    ws = list(beh.get("ws_counts", [20, 23, 2, 0, 23, 0, 0, 3, 0, 0, 0]))
+    if len(ws) >= 8:
+        kd = max(12, min(38, int(round(ws[0] * key_scale + rng.randint(-2, 3)))))
+        ws[0] = kd
+        ws[1] = kd + rng.randint(2, 5)
+        ws[2] = 2  # 2 clicks (email input + invite button)
+        ws[4] = max(15, min(45, int(round(ws[4] * dist_scale + rng.randint(-3, 4)))))
+        ws[7] = rng.choice([2, 3, 3, 4])
+    beh["ws_counts"] = ws
+
+
 def mint_castle_token(
     *,
     pk: str = DEFAULT_CANVA_PK,
@@ -1078,15 +1319,16 @@ def mint_castle_token(
     hostname: str | None = None,
     user_agent: str | None = None,
     warm: bool = True,
+    persona: bool = True,
     rng: random.Random | None = None,
 ) -> str:
     """Mint a fresh, dynamic Castle.io request token (`B`) purely in Python.
 
-    Preserves 100% of the Chrome 156 hardware/browser fingerprint signals across
-    all 5 collector buckets (`sL[0..4]`), re-encrypts all `Co`/`Ro` strings with
-    the fresh `init_ts_ms & 0xFFFFFFFF` XXTEA key, updates `gm_initUtcMinutes`,
-    and scales/jitters the behavioral telemetry (`Fj()`, `Ov()`, `xv()`, `Ws()`)
-    to match `mint_ts_ms - init_ts_ms`.
+    When `persona=True` (default), derives a deterministic per-account hardware
+    profile (GPU, CPU cores, RAM, screen/window dims, Canvas/Audio hashes) from
+    `cid` (`__cuid`) so each Canva account has a distinct, persistent machine
+    identity synchronized with `mint_f_token()`, while `jitter_behavior_xv_ws()`
+    randomizes the 224 mouse/keyboard behavioral metrics on every request.
     """
     r = rng or random
     profile = load_golden_profile()
@@ -1107,6 +1349,10 @@ def mint_castle_token(
 
     delta_ms = max(250, use_mint_ts - use_init_ts)
     use_cid = (cid.replace("-", "").lower() if cid else generate_castle_cid(r))
+
+    if persona:
+        acc_persona = derive_account_persona(use_cid)
+        apply_account_persona_to_castle_spec(spec, acc_persona)
 
     # Update optional overrides in buckets (user_agent in sL[0][12] & sL[4][9], hostname in sL[2][5])
     buckets = spec["buckets"]
@@ -1135,24 +1381,7 @@ def mint_castle_token(
             "items": ev_items,
             "reencode_items": True,
         }
-
-        # Scale performance.now() timestamps in xv_decoded to fit [0, delta_ms]
-        # Base warm profile had delta_ms = 5081, first_event = 1934, bn = 2318, wn = 4622
-        beh = spec["behavior"]
-        xv_dec = list(beh["xv_decoded"])
-        first_ev_ms = max(120.0, min(delta_ms * 0.38, delta_ms - 400.0)) * r.uniform(0.95, 1.05)
-        bn_ms = max(first_ev_ms + 40.0, delta_ms * 0.46 * r.uniform(0.95, 1.05))
-        wn_ms = max(bn_ms + 80.0, min(delta_ms - 35.0, delta_ms * 0.91 * r.uniform(0.97, 1.02)))
-
-        for idx in (6, 202, 203, 205, 206, 207, 208, 210, 211):
-            if idx < len(xv_dec) and xv_dec[idx] is not None:
-                xv_dec[idx] = first_ev_ms
-        if len(xv_dec) > 54:
-            xv_dec[53] = bn_ms
-            xv_dec[54] = wn_ms
-
-        beh["xv_decoded"] = xv_dec
-        beh["reencode_xv"] = True
+        jitter_behavior_xv_ws(spec["behavior"], delta_ms, r)
 
     return encode_castle_token(
         spec,
@@ -1283,13 +1512,15 @@ def mint_f_token(
     user_agent: str | None = None,
     rrs_idb_id: str | None = None,
     rrsid: str | None = None,
+    persona: bool = True,
     rng: random.Random | None = None,
 ) -> str:
     """Mint a fresh Canva `F` fingerprint token (webpack module 421141) in pure Python.
 
-    Matches the exact Chrome 156 hardware/WebGL/Canvas/Audio profile used by
-    `mint_castle_token()`, and deterministically derives persistent `indexedDB.rrs`
-    and `localStorage.rrsid` UUIDs from `cid` (`__cuid`) when provided.
+    When `persona=True` and `cid` (`__cuid`) is provided, applies the exact same
+    deterministic per-account hardware persona (`derive_account_persona(cid)`) used
+    by `mint_castle_token()`, keeping `B` and `F` 100% synchronized on GPU, CPU cores,
+    RAM, screen dimensions, Canvas/Audio hashes, and IndexedDB/localStorage UUIDs.
     """
     r = rng or random
     prof = load_golden_profile()
@@ -1297,10 +1528,24 @@ def mint_f_token(
 
     if cid:
         clean_cid = cid.replace("-", "").lower()
-        idb_uuid = rrs_idb_id or str(uuid.uuid5(uuid.NAMESPACE_DNS, f"canva-rrs-idb-{clean_cid}"))
-        ls_uuid = rrsid or str(uuid.uuid5(uuid.NAMESPACE_DNS, f"canva-rrsid-{clean_cid}"))
-        mda_strings[13] = json.dumps(idb_uuid)
-        mda_strings[15] = json.dumps(ls_uuid)
+        if persona:
+            acc_p = derive_account_persona(clean_cid)
+            mda_strings[1] = str(acc_p["offline_audio_sum"])
+            mda_strings[3] = json.dumps(acc_p["canvas1_hashes_f"], separators=(",", ":"))
+            mda_strings[8] = str(acc_p["hardware_concurrency"])
+            mda_strings[9] = str(acc_p["device_memory"])
+            mda_strings[13] = json.dumps(rrs_idb_id or acc_p["rrs_idb_id"])
+            mda_strings[15] = json.dumps(rrsid or acc_p["rrsid"])
+            mda_strings[19] = json.dumps(acc_p["screen_dims_f"], separators=(",", ":"))
+            mda_strings[24] = json.dumps(
+                [acc_p["webgl_vendor"], acc_p["webgl_renderer"]], separators=(",", ":")
+            )
+            mda_strings[25] = json.dumps(acc_p["canvas2_sha256_f"], separators=(",", ":"))
+        else:
+            idb_uuid = rrs_idb_id or str(uuid.uuid5(uuid.NAMESPACE_DNS, f"canva-rrs-idb-{clean_cid}"))
+            ls_uuid = rrsid or str(uuid.uuid5(uuid.NAMESPACE_DNS, f"canva-rrsid-{clean_cid}"))
+            mda_strings[13] = json.dumps(idb_uuid)
+            mda_strings[15] = json.dumps(ls_uuid)
     else:
         if rrs_idb_id:
             mda_strings[13] = json.dumps(rrs_idb_id)

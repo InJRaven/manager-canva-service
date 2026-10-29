@@ -92,6 +92,28 @@ Bộ đúc trong `tools/castle_codec.py` đảm bảo tự động **6 bất bi�
    - `"B"` và `"F"` dùng chung `cid = cookies["__cuid"]`, `hardwareConcurrency = 12`, `deviceMemory = 16`, `screen = [1920, 1080, 1920, 1032]`, `timeZone = "Asia/Saigon"`, và `webglUnmaskedRenderer`.
    - `F[13]` (`IndexedDB.rrs`) và `F[15]` (`localStorage.rrsid`) được dẫn xuất tất định (`uuid5`) từ `__cuid` nên cố định xuyên suốt vòng đời phiên của account.
 
+### 3.1. Kiến trúc Chống Gom Cụm Đa Tài Khoản (Per-Account Hardware Persona) & Biến Thiên Hành Vi Theo Request (`jitter_behavior_xv_ws`)
+
+Để tránh 2 rủi ro bị Castle.io / Canva RRS gắn cờ khi chạy nhiều tài khoản ở quy mô lớn:
+1. **Rủi ro Intra-Account Device Churn (Đổi phần cứng liên tục trên cùng 1 tài khoản):** Nếu mỗi request random GPU/CPU/Screen khác nhau trong khi `CAZ` và `__cuid` giữ nguyên, Castle phát hiện bất thường thiết bị ngay lập tức.
+2. **Rủi ro Inter-Account Fingerprint Clustering & Replay (Nhiều tài khoản trùng hệt phần cứng và vector chuột 224-byte):** Nếu 50 tài khoản dùng chung 1 mã hash Canvas/WebGL hoặc gửi lặp lại cùng một chuỗi 224 byte `xv()` giống hệt nhau, hệ thống chống lạm dụng sẽ gom cụm (cluster) các tài khoản.
+
+`tools/castle_codec.py` giải quyết triệt để bằng mô hình **2 tầng**:
+
+- **Tầng A — `derive_account_persona(cid)` (Cố định theo từng tài khoản `__cuid`, khác biệt giữa các tài khoản):**
+  - Dùng `HMAC-SHA256(seed=cid)` để sinh tất định một hồ sơ phần cứng thực tế cho riêng tài khoản đó từ tập cấu hình thật (`HARDWARE_GPU_POOL`, `HARDWARE_CPU_RAM_POOL`, `HARDWARE_SCREEN_POOL`).
+  - Đồng bộ 100% giữa `"B"` và `"F"`:
+    - **GPU (`UNMASKED_VENDOR_WEBGL` / `UNMASKED_RENDERER_WEBGL`):** Khớp giữa `sL[0][19]` (`Tp_webglUnmaskedRenderer`), `sL[3][26]` (`sy_webglUnmaskedRendererDirect`), `sL[3][2]` (`Bm_webgpuArchitecture`) và `F[24]` (`[vendor, renderer]`).
+    - **CPU & RAM (`hardwareConcurrency`, `deviceMemory`):** Khớp giữa `sL[0][6]`, `F[8]` và `sL[0][3]` (`WT_FLOAT10`), `F[9]` (chỉ chọn các cặp hợp lệ của Chromium như `(8, 8)`, `(12, 16)`, `(16, 16)`, `(20, 16)`, `(24, 16)` để không tràn byte `WT_FLOAT10`).
+    - **Màn hình & Cửa sổ (`screen`, `availScreen`, `inner/outerDims`):** Khớp giữa `sL[0][4]` (`lp_screenDims`), `sL[2][18]` (`Cm_windowInnerOuterDims`), `sL[1][24]` (`em_outerMinusInnerDims = outer - inner`) và `F[19]`.
+    - **Nhiễu vi sai Phần cứng (Canvas / Audio / TextMetrics):** Mỗi tài khoản có mã băm Canvas (`sL[0][13]` `bp_canvasTextHash`, `sL[0][18]` `Lp_canvasCirclesHash`), SHA-256 Canvas (`F[3]`, `F[25]`), mẫu `TextMetrics` (`sL[2][16]`), `audioBaseLatency` (`sL[2][11]`), và tổng xung tam giác `OfflineAudioContext` (`F[1]`) cố định riêng.
+  - **Không bao giờ chạm vào hằng số Engine V8/Blink:** Giữ nguyên `sL[0][22] = 33` (`Cp_evalToStringLen`), `sL[2][23] = 58.0` (`Fm_mathTrigFingerprint_RL`), `sL[0][30]` (`zp_navigatorProtoHash`), `F[7] = 127` (`Float32Array([NaN])`), và toàn bộ bitmask kiểm tra prototype tampering (`sL[1][10]`, `sL[1][13]`, `sL[1][16..17]`, `sL[1][20..21]`, `sL[1][23]`).
+
+- **Tầng B — `jitter_behavior_xv_ws(beh, delta_ms, rng)` (Biến thiên tự nhiên theo từng request):**
+  - Thay vì giữ cố định mảng `xv()` 224 byte, mỗi lần đúc token `"B"` sẽ biến thiên các nhóm chỉ số thống kê chuột & phím theo hệ số tương quan (`vel_scale`, `dist_scale`, `key_scale`) kết hợp nhiễu vi mô ($\pm 1.5\%$), nhờ đó **bảo toàn tuyệt đối thứ tự phân vị toán học** ($\text{min} \le \text{median} \le p_{90} \le p_{95} \le p_{99} \le \text{max}$) và bất đẳng thức thời gian ($0 < \text{first\_ev} < \text{Kl.bn} < \text{Kl.wn} \le \Delta t$).
+  - Làm nhiễu nhẹ bộ đếm sự kiện `Ws()` (11 byte) tương ứng với thời lượng phiên trên trang.
+
+
 ---
 
 ## 4. Ghi đè §2 của v8 — Luồng Worker Invite Thuần Python (`create_headless`)
