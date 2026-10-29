@@ -8,5 +8,6 @@ __pycache__/
 secrets/
 screenshots/
 storage_state*.json
+data/
 .env.*
 !.env.example

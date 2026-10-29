@@ -377,8 +377,12 @@ def get_detail(conn: sqlite3.Connection, order_code: str) -> dict | None:
         "attempt": latest["attempt"] if latest else None,
         "invite_round": latest["invite_round"] if latest else None,
         "email": latest["email"] if latest else None,
-        "pool": latest["pool"] if latest else None,
-        "status": latest["status"] if latest else None,
+        "pool": latest["pool"] if latest else (reservation["pool"] if reservation else None),
+        "status": (
+            latest["status"]
+            if latest
+            else ("cancelled" if reservation and reservation["hold_state"] == "released" else None)
+        ),
         "reservation": (
             {
                 "hold_state": reservation["hold_state"],

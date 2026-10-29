@@ -25,7 +25,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
     Note: ":memory:" cannot use WAL (SQLite falls back to "memory" mode
     silently); use a real file path when the WAL guarantee matters.
     """
-    conn = sqlite3.connect(str(path), isolation_level=None)
+    conn = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")

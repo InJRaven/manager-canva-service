@@ -14,17 +14,20 @@ SECRET = "test-secret-pytest"
 @pytest.fixture(autouse=True)
 def _secret_env(monkeypatch):
     monkeypatch.setenv("CANVA_API_SECRET", SECRET)
+    monkeypatch.delenv("CANVA_DB_PATH", raising=False)
 
 
 @pytest.fixture(autouse=True)
 def _clear_nonce_cache():
-    # Each test gets a clean nonce replay cache; the module-level dict
-    # otherwise leaks state across tests.
+    # Each test gets a clean nonce replay cache and default DB.
     from app.api import auth as auth_mod
+    from app.api.routes import reset_default_db
 
     auth_mod._nonce_cache.clear()
+    reset_default_db()
     yield
     auth_mod._nonce_cache.clear()
+    reset_default_db()
 
 
 @pytest.fixture
@@ -190,3 +193,85 @@ def test_cancel_invite(client):
     )
     assert resp.status_code == 200
     assert resp.json()["status"] == "cancelled"
+
+
+def test_cancel_tombstone_blocks_late_submit_and_exposes_released_detail(client):
+    cancel_resp = signed_request(
+        client, "POST", "/v1/invites/ORD-TOMB/cancel", json_body={"pool": "canva_default"}
+    )
+    assert cancel_resp.status_code == 200
+    assert cancel_resp.json()["status"] == "cancelled"
+
+    detail_resp = signed_request(client, "GET", "/v1/invites/ORD-TOMB")
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert detail["status"] == "cancelled"
+    assert detail["reservation"]["hold_state"] == "released"
+    assert detail["reservation"]["release_reason"] == "cancelled_before_accept"
+
+    late_submit = signed_request(
+        client,
+        "POST",
+        "/v1/invites",
+        json_body={
+            "order_code": "ORD-TOMB",
+            "email": "late@b.com",
+            "attempt": 1,
+            "user_ref": None,
+            "pool": "canva_default",
+        },
+    )
+    assert late_submit.status_code == 409
+    assert late_submit.json()["detail"] == "order_closed"
+
+
+def test_create_invite_email_active_conflict(client):
+    payload1 = {
+        "order_code": "ORD-A1",
+        "email": "same@b.com",
+        "attempt": 1,
+        "user_ref": None,
+        "pool": "canva_default",
+    }
+    payload2 = {
+        "order_code": "ORD-A2",
+        "email": "same@b.com",
+        "attempt": 1,
+        "user_ref": None,
+        "pool": "canva_default",
+    }
+    assert signed_request(client, "POST", "/v1/invites", json_body=payload1).status_code == 200
+    resp2 = signed_request(client, "POST", "/v1/invites", json_body=payload2)
+    assert resp2.status_code == 409
+    assert resp2.json()["detail"] == "email_active"
+
+
+def test_events_pull_and_ack_seq_header(client):
+    # Tombstone cancel emits an invite.cancelled event into the outbox
+    signed_request(
+        client, "POST", "/v1/invites/ORD-EVT/cancel", json_body={"pool": "canva_default"}
+    )
+    resp = signed_request(client, "GET", "/v1/events?after=0&limit=10")
+    assert resp.status_code == 200
+    events = resp.json()["events"]
+    assert len(events) == 1
+    assert events[0]["type"] == "invite.cancelled"
+    seq = events[0]["seq"]
+
+    # Send X-Canva-Ack-Seq via GET /v1/events
+    ts = int(time.time())
+    nonce = uuid.uuid4().hex
+    path = f"/v1/events?after={seq}&limit=10"
+    sig = hmac_auth.sign(SECRET, ts, nonce, "GET", path, b"")
+    resp2 = client.get(
+        path,
+        headers={
+            "X-Timestamp": str(ts),
+            "X-Nonce": nonce,
+            "X-Signature": sig,
+            "X-Canva-Ack-Seq": str(seq),
+        },
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["events"] == []
+

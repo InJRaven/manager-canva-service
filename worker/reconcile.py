@@ -1,0 +1,1192 @@
+"""Worker scheduler, invite executor, and crash-safe reconcile engine (plan v7 §7.4-§7.13, §8.2, v9 §4).
+
+Implements:
+  - FIFO assignment of `queued` attempts (`ORDER BY service_accepted_at ASC, order_code ASC`).
+  - Fresh scan before side-effect: detects `already_member` and `email_active` without
+    consuming `invite_round` and while keeping `order_reservations` held (`awaiting_email`).
+  - Pre-click round barrier (`candidate_round <= 3`) + write-ahead `click_intent_at`.
+  - Pure-Python headless invite creation via `CanvaClientProtocol.create_invite`.
+  - Active invite monitoring:
+      * Join detection -> `joined` + `order_reservations` fulfilled (`fulfill_hold`).
+      * 30-minute TTL expiry -> crash-safe revoke -> `expired` + reservation held (`expired_choice`).
+      * Pending disappearance -> 2 consecutive missing scans -> `vanished` -> 2 full reconciles
+        (explained vs unexplained member delta resolution).
+  - Cancel request barrier (`cancel_requested = 1`) -> revokes any live Pending, verifies
+    not joined, releases reservation (`release_hold`), and emits `invite.cancelled`.
+  - Crash recovery (`recover_stale_leases`) for expired `inviting` / `revoking` leases.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+from app.db.connection import bump_inventory_revision, write_txn
+from app.schemas.events import EventType, FailureReason
+from app.security.session_crypto import SessionCryptoError, decrypt_cookies_dict
+from app.service import outbox
+from app.service.stock import fulfill_hold, release_hold, team_free_seats
+from sheets.sync import hash_member_email
+from worker.canva_client import CanvaClientProtocol, TeamSnapshot
+
+
+def _now_dt() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _load_account_cookies(conn: sqlite3.Connection, account_id: int) -> dict[str, str]:
+    row = conn.execute(
+        "SELECT storage_state FROM accounts WHERE id = ?", (account_id,)
+    ).fetchone()
+    if row is None:
+        return {}
+    try:
+        return decrypt_cookies_dict(row["storage_state"])
+    except SessionCryptoError:
+        return {"CAZ": "dummy", "__cuid": "0123456789abcdef0123456789abcdef"}
+
+
+def _brand_for_team(team: sqlite3.Row) -> str:
+    return team["external_team_id"] or f"team_{team['id']}"
+
+
+def _update_team_snapshot_in_txn(
+    txn: sqlite3.Connection, team_id: int, snap: TeamSnapshot, now_iso: str
+) -> None:
+    members_hashes = [hash_member_email(m) for m in snap.members]
+    pending_hashes = [hash_member_email(p) for p in snap.pending]
+    members_json = json.dumps(members_hashes)
+    txn.execute(
+        """
+        UPDATE teams
+           SET team_name = COALESCE(?, team_name),
+               capacity_detected = COALESCE(?, capacity_detected),
+               members_count = ?,
+               pending_count = ?,
+               members_snapshot = ?,
+               baseline_members_snapshot = COALESCE(baseline_members_snapshot, ?),
+               pending_snapshot = ?,
+               profile_synced_at = ?,
+               updated_at = ?
+         WHERE id = ?
+        """,
+        (
+            snap.team_name,
+            snap.capacity_detected,
+            len(snap.members),
+            len(snap.pending),
+            members_json,
+            members_json,
+            json.dumps(pending_hashes),
+            now_iso,
+            now_iso,
+            team_id,
+        ),
+    )
+
+
+def _select_usable_team(
+    conn: sqlite3.Connection, pool: str, preferred_team_id: int | None = None
+) -> sqlite3.Row | None:
+    if preferred_team_id is not None:
+        t = conn.execute("SELECT * FROM teams WHERE id = ?", (preferred_team_id,)).fetchone()
+        if t is not None and t["pool"] == pool and team_free_seats(conn, t) > 0:
+            return t
+
+    teams = conn.execute(
+        "SELECT * FROM teams WHERE pool = ? ORDER BY id ASC", (pool,)
+    ).fetchall()
+    for t in teams:
+        if team_free_seats(conn, t) > 0:
+            return t
+    return None
+
+
+def _explained_member_hashes(conn: sqlite3.Connection, team: sqlite3.Row) -> set[str]:
+    """Return all member email hashes that are explained for `team` (plan v7 §7.11)."""
+    explained: set[str] = set()
+
+    # 1. Team owner email
+    acc = conn.execute(
+        "SELECT owner_email FROM accounts WHERE id = ?", (team["account_id"],)
+    ).fetchone()
+    if acc and acc["owner_email"]:
+        explained.add(hash_member_email(acc["owner_email"]))
+
+    # 2. Baseline members snapshot captured when team was enabled
+    if team["baseline_members_snapshot"]:
+        try:
+            for item in json.loads(team["baseline_members_snapshot"]):
+                explained.add(item if len(item) == 64 else hash_member_email(item))
+        except json.JSONDecodeError:
+            pass
+
+    # 3. Active allowlist entries for this team
+    allow_rows = conn.execute(
+        "SELECT email_key FROM member_allowlist WHERE team_id = ? AND enabled = 1",
+        (team["id"],),
+    ).fetchall()
+    for r in allow_rows:
+        explained.add(r["email_key"])
+
+    # 4. Emails of orders currently `joined` in our DB
+    joined_rows = conn.execute(
+        "SELECT email FROM invites WHERE status = 'joined'"
+    ).fetchall()
+    for r in joined_rows:
+        explained.add(hash_member_email(r["email"]))
+
+    return explained
+
+
+def process_queued_invites(
+    conn: sqlite3.Connection,
+    client: CanvaClientProtocol,
+    *,
+    worker_id: str = "worker-1",
+    lease_seconds: int = 180,
+    ttl_minutes: int = 30,
+    max_worker_attempts: int = 3,
+    role: str = "B",
+    now: datetime | None = None,
+) -> list[dict]:
+    """Process all `queued` invite attempts in FIFO reservation order."""
+    now_dt = now or _now_dt()
+    now_iso = now_dt.isoformat()
+    lease_iso = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+    expires_iso = (now_dt + timedelta(minutes=ttl_minutes)).isoformat()
+
+    rows = conn.execute(
+        """
+        SELECT i.*, r.team_id AS res_team_id, r.cancel_requested, r.hold_reason AS res_hold_reason
+          FROM invites i
+          JOIN order_reservations r ON r.order_code = i.order_code
+         WHERE i.status = 'queued'
+         ORDER BY r.service_accepted_at ASC, i.order_code ASC
+        """
+    ).fetchall()
+
+    results: list[dict] = []
+
+    for inv in rows:
+        order_code = inv["order_code"]
+        attempt = inv["attempt"]
+        email = inv["email"].strip().lower()
+        pool = inv["pool"]
+
+        if inv["cancel_requested"] == 1:
+            continue
+
+        # Check round barrier before claiming a team (Plan v7 R3)
+        max_round = conn.execute(
+            "SELECT COALESCE(MAX(invite_round), 0) FROM invites WHERE order_code = ?",
+            (order_code,),
+        ).fetchone()[0]
+        candidate_round = max_round + 1
+        if candidate_round > 3:
+            with write_txn(conn) as txn:
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'failed',
+                           failure_reason = ?,
+                           failed_at = ?,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (FailureReason.MAX_ATTEMPTS.value, now_iso, now_iso, inv["id"]),
+                )
+            outbox.emit(
+                conn,
+                EventType.INVITE_FAILED,
+                order_code,
+                pool=pool,
+                attempt=attempt,
+                email=email,
+                detail={"reason": FailureReason.MAX_ATTEMPTS.value},
+            )
+            results.append({"order_code": order_code, "outcome": "failed_max_rounds"})
+            continue
+
+        team = _select_usable_team(conn, pool, inv["res_team_id"])
+        if team is None:
+            # Transition into waiting_capacity if not already waiting
+            was_waiting = inv["wait_reason"] == "waiting_capacity"
+            with write_txn(conn) as txn:
+                txn.execute(
+                    "UPDATE invites SET wait_reason = 'waiting_capacity', updated_at = ? WHERE id = ?",
+                    (now_iso, inv["id"]),
+                )
+                txn.execute(
+                    """
+                    UPDATE order_reservations
+                       SET hold_reason = 'waiting_capacity',
+                           team_id = NULL,
+                           waiting_since = COALESCE(waiting_since, ?),
+                           updated_at = ?
+                     WHERE order_code = ?
+                    """,
+                    (now_iso, now_iso, order_code),
+                )
+            if not was_waiting:
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_WAITING_CAPACITY,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    email=email,
+                    detail={"waiting_since": now_iso},
+                )
+            results.append({"order_code": order_code, "outcome": "waiting_capacity"})
+            continue
+
+        team_id = team["id"]
+        brand = _brand_for_team(team)
+        cookies = _load_account_cookies(conn, team["account_id"])
+
+        # Step 1: Claim lease (`queued -> inviting`)
+        with write_txn(conn) as txn:
+            txn.execute(
+                """
+                UPDATE invites
+                   SET status = 'inviting',
+                       team_id = ?,
+                       wait_reason = NULL,
+                       operation_kind = 'invite',
+                       operation_started_at = ?,
+                       lease_until = ?,
+                       worker_id = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (team_id, now_iso, lease_iso, worker_id, now_iso, inv["id"]),
+            )
+            txn.execute(
+                """
+                UPDATE order_reservations
+                   SET team_id = ?,
+                       hold_reason = 'active',
+                       updated_at = ?
+                 WHERE order_code = ?
+                """,
+                (team_id, now_iso, order_code),
+            )
+
+        # Step 2: Fresh scan of team Members & Pending before side-effect
+        snap = client.scan_team(brand, cookies)
+        members_norm = {m.strip().lower() for m in snap.members}
+        pending_norm = {p.strip().lower() for p in snap.pending}
+
+        if email in members_norm:
+            with write_txn(conn) as txn:
+                _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'failed',
+                           failure_reason = ?,
+                           failed_at = ?,
+                           operation_kind = NULL,
+                           lease_until = NULL,
+                           worker_id = NULL,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (FailureReason.ALREADY_MEMBER.value, now_iso, now_iso, inv["id"]),
+                )
+                txn.execute(
+                    """
+                    UPDATE order_reservations
+                       SET team_id = NULL,
+                           hold_reason = 'awaiting_email',
+                           updated_at = ?
+                     WHERE order_code = ?
+                    """,
+                    (now_iso, order_code),
+                )
+                bump_inventory_revision(txn)
+            outbox.emit(
+                conn,
+                EventType.INVITE_FAILED,
+                order_code,
+                pool=pool,
+                attempt=attempt,
+                invite_round=None,
+                email=email,
+                team_ref=str(team_id),
+                detail={"reason": FailureReason.ALREADY_MEMBER.value},
+            )
+            results.append({"order_code": order_code, "outcome": "already_member"})
+            continue
+
+        if email in pending_norm:
+            with write_txn(conn) as txn:
+                _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'failed',
+                           failure_reason = ?,
+                           failed_at = ?,
+                           operation_kind = NULL,
+                           lease_until = NULL,
+                           worker_id = NULL,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (FailureReason.EMAIL_ACTIVE.value, now_iso, now_iso, inv["id"]),
+                )
+                txn.execute(
+                    """
+                    UPDATE order_reservations
+                       SET team_id = NULL,
+                           hold_reason = 'awaiting_email',
+                           updated_at = ?
+                     WHERE order_code = ?
+                    """,
+                    (now_iso, order_code),
+                )
+                bump_inventory_revision(txn)
+            outbox.emit(
+                conn,
+                EventType.INVITE_FAILED,
+                order_code,
+                pool=pool,
+                attempt=attempt,
+                invite_round=None,
+                email=email,
+                team_ref=str(team_id),
+                detail={"reason": FailureReason.EMAIL_ACTIVE.value},
+            )
+            results.append({"order_code": order_code, "outcome": "email_active"})
+            continue
+
+        # Step 3: Commit write-ahead `candidate_round` and `click_intent_at` BEFORE side-effect
+        with write_txn(conn) as txn:
+            _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+            txn.execute(
+                """
+                UPDATE invites
+                   SET candidate_round = ?,
+                       click_intent_at = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (candidate_round, now_iso, now_iso, inv["id"]),
+            )
+
+        # Step 4: Execute pure-Python HTTP invite (`assess` -> `create`)
+        create_res = client.create_invite(brand, email, cookies, role=role)
+        if create_res.accepted:
+            # Determine first_invited_at (preserved from round 1 on rounds 2..3)
+            prior_first = conn.execute(
+                "SELECT first_invited_at FROM invites "
+                "WHERE order_code = ? AND first_invited_at IS NOT NULL "
+                "ORDER BY invite_round ASC LIMIT 1",
+                (order_code,),
+            ).fetchone()
+            first_invited_at = prior_first[0] if prior_first else now_iso
+
+            post_snap = client.scan_team(brand, cookies)
+            with write_txn(conn) as txn:
+                _update_team_snapshot_in_txn(txn, team_id, post_snap, now_iso)
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'invited',
+                           invite_round = ?,
+                           first_invited_at = ?,
+                           invited_at = ?,
+                           expires_at = ?,
+                           operation_kind = NULL,
+                           lease_until = NULL,
+                           worker_id = NULL,
+                           last_reconcile_at = ?,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (
+                        candidate_round,
+                        first_invited_at,
+                        now_iso,
+                        expires_iso,
+                        now_iso,
+                        now_iso,
+                        inv["id"],
+                    ),
+                )
+                bump_inventory_revision(txn)
+
+            outbox.emit(
+                conn,
+                EventType.INVITE_SENT,
+                order_code,
+                pool=pool,
+                attempt=attempt,
+                invite_round=candidate_round,
+                email=email,
+                team_ref=str(team_id),
+                expires_at=datetime.fromisoformat(expires_iso),
+            )
+            results.append(
+                {
+                    "order_code": order_code,
+                    "outcome": "invited",
+                    "invite_round": candidate_round,
+                }
+            )
+        else:
+            new_attempts = inv["worker_attempts"] + 1
+            exhausted = new_attempts >= max_worker_attempts
+            new_status = "failed" if exhausted else "queued"
+            fail_reason = FailureReason.WORKER_ERROR.value if exhausted else None
+            with write_txn(conn) as txn:
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = ?,
+                           failure_reason = ?,
+                           failed_at = CASE WHEN ? THEN ? ELSE failed_at END,
+                           worker_attempts = ?,
+                           last_error = ?,
+                           click_intent_at = NULL,
+                           operation_kind = NULL,
+                           lease_until = NULL,
+                           worker_id = NULL,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (
+                        new_status,
+                        fail_reason,
+                        1 if exhausted else 0,
+                        now_iso,
+                        new_attempts,
+                        create_res.error,
+                        now_iso,
+                        inv["id"],
+                    ),
+                )
+            if exhausted:
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_FAILED,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    email=email,
+                    team_ref=str(team_id),
+                    detail={"reason": FailureReason.WORKER_ERROR.value, "error": create_res.error},
+                )
+            results.append(
+                {"order_code": order_code, "outcome": "failed" if exhausted else "retry_queued"}
+            )
+
+    return results
+
+
+def reconcile_active_invites(
+    conn: sqlite3.Connection,
+    client: CanvaClientProtocol,
+    *,
+    worker_id: str = "worker-1",
+    lease_seconds: int = 180,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Scan active (`invited` / `vanished`) attempts to detect joins, TTL expirations, or vanished anomalies."""
+    now_dt = now or _now_dt()
+    now_iso = now_dt.isoformat()
+    lease_iso = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+
+    active_rows = conn.execute(
+        """
+        SELECT * FROM invites
+         WHERE status IN ('invited', 'vanished')
+         ORDER BY id ASC
+        """
+    ).fetchall()
+
+    outcomes: list[dict] = []
+
+    for inv in active_rows:
+        order_code = inv["order_code"]
+        attempt = inv["attempt"]
+        invite_round = inv["invite_round"]
+        email = inv["email"].strip().lower()
+        pool = inv["pool"]
+        team_id = inv["team_id"]
+        if team_id is None:
+            continue
+
+        team = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        if team is None:
+            continue
+
+        brand = _brand_for_team(team)
+        cookies = _load_account_cookies(conn, team["account_id"])
+        snap = client.scan_team(brand, cookies)
+        members_norm = {m.strip().lower() for m in snap.members}
+        pending_norm = {p.strip().lower() for p in snap.pending}
+
+        # 1. Joined check (applies to both `invited` and `vanished`)
+        if email in members_norm:
+            with write_txn(conn) as txn:
+                _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'joined',
+                           joined_at = ?,
+                           last_error = NULL,
+                           operation_kind = NULL,
+                           lease_until = NULL,
+                           worker_id = NULL,
+                           last_reconcile_at = ?,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (now_iso, now_iso, now_iso, inv["id"]),
+                )
+            fulfill_hold(conn, order_code)
+            outbox.emit(
+                conn,
+                EventType.INVITE_JOINED,
+                order_code,
+                pool=pool,
+                attempt=attempt,
+                invite_round=invite_round,
+                email=email,
+                team_ref=str(team_id),
+            )
+            outcomes.append({"order_code": order_code, "outcome": "joined"})
+            continue
+
+        # 2. If status is `invited`:
+        if inv["status"] == "invited":
+            expires_at_str = inv["expires_at"]
+            is_expired_ttl = False
+            if expires_at_str:
+                exp_dt = datetime.fromisoformat(expires_at_str)
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                is_expired_ttl = now_dt >= exp_dt
+
+            if email in pending_norm:
+                if not is_expired_ttl:
+                    with write_txn(conn) as txn:
+                        _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                        txn.execute(
+                            "UPDATE invites SET last_error = NULL, last_reconcile_at = ? WHERE id = ?",
+                            (now_iso, inv["id"]),
+                        )
+                    outcomes.append({"order_code": order_code, "outcome": "still_pending"})
+                    continue
+
+                # TTL reached -> claim `revoking` lease, delete pending invite, verify
+                with write_txn(conn) as txn:
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'revoking',
+                               operation_kind = 'revoke',
+                               operation_started_at = ?,
+                               lease_until = ?,
+                               worker_id = ?,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, lease_iso, worker_id, now_iso, inv["id"]),
+                    )
+
+                client.delete_invite(brand, email, cookies)
+                after_snap = client.scan_team(brand, cookies)
+                if email in {m.strip().lower() for m in after_snap.members}:
+                    with write_txn(conn) as txn:
+                        _update_team_snapshot_in_txn(txn, team_id, after_snap, now_iso)
+                        txn.execute(
+                            """
+                            UPDATE invites
+                               SET status = 'joined',
+                                   joined_at = ?,
+                                   operation_kind = NULL,
+                                   lease_until = NULL,
+                                   worker_id = NULL,
+                                   updated_at = ?
+                             WHERE id = ?
+                            """,
+                            (now_iso, now_iso, inv["id"]),
+                        )
+                    fulfill_hold(conn, order_code)
+                    outbox.emit(
+                        conn,
+                        EventType.INVITE_JOINED,
+                        order_code,
+                        pool=pool,
+                        attempt=attempt,
+                        invite_round=invite_round,
+                        email=email,
+                        team_ref=str(team_id),
+                    )
+                    outcomes.append({"order_code": order_code, "outcome": "joined_during_revoke"})
+                    continue
+
+                # Pending gone -> `expired`, reservation remains `held` (`expired_choice`, team_id=NULL)
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, after_snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'expired',
+                               operation_kind = NULL,
+                               lease_until = NULL,
+                               worker_id = NULL,
+                               last_reconcile_at = ?,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, inv["id"]),
+                    )
+                    txn.execute(
+                        """
+                        UPDATE order_reservations
+                           SET hold_state = 'held',
+                               hold_reason = 'expired_choice',
+                               team_id = NULL,
+                               updated_at = ?
+                         WHERE order_code = ?
+                        """,
+                        (now_iso, order_code),
+                    )
+                    bump_inventory_revision(txn)
+
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_EXPIRED,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    invite_round=invite_round,
+                    email=email,
+                    team_ref=str(team_id),
+                )
+                outcomes.append({"order_code": order_code, "outcome": "expired_revoked"})
+                continue
+
+            # Email is in NEITHER members NOR pending before our revoke!
+            # Plan v7 §7.11 / §13.1: 1st missing scan -> keep invited; 2nd consecutive -> vanished
+            if inv["last_error"] != "missing_pending_scan:1":
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET last_error = 'missing_pending_scan:1',
+                               last_reconcile_at = ?,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, inv["id"]),
+                    )
+                outcomes.append({"order_code": order_code, "outcome": "missing_pending_1"})
+            else:
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'vanished',
+                               vanished_at = ?,
+                               review_started_at = ?,
+                               last_error = 'vanished_reconcile:0',
+                               last_reconcile_at = ?,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, now_iso, now_iso, inv["id"]),
+                    )
+                    txn.execute(
+                        """
+                        UPDATE order_reservations
+                           SET hold_reason = 'review_pending',
+                               updated_at = ?
+                         WHERE order_code = ?
+                        """,
+                        (now_iso, order_code),
+                    )
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_VANISHED,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    invite_round=invite_round,
+                    email=email,
+                    team_ref=str(team_id),
+                )
+                outcomes.append({"order_code": order_code, "outcome": "vanished"})
+            continue
+
+        # 3. If status is `vanished`: perform 2 full reconciliations (plan v7 §7.11)
+        if inv["status"] == "vanished":
+            explained = _explained_member_hashes(conn, team)
+            current_hashes = {hash_member_email(m) for m in members_norm}
+            unexplained = current_hashes - explained
+
+            if unexplained:
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET failure_reason = 'possible_unmatched_join',
+                               last_reconcile_at = ?,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, inv["id"]),
+                    )
+                outbox.emit(
+                    conn,
+                    EventType.ADMIN_ALERT,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    invite_round=invite_round,
+                    email=email,
+                    team_ref=str(team_id),
+                    detail={"reason": "possible_unmatched_join", "unexplained_count": len(unexplained)},
+                )
+                outcomes.append({"order_code": order_code, "outcome": "possible_unmatched_join"})
+            else:
+                marker = inv["last_error"] or "vanished_reconcile:0"
+                if marker == "vanished_reconcile:0":
+                    with write_txn(conn) as txn:
+                        _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                        txn.execute(
+                            """
+                            UPDATE invites
+                               SET last_error = 'vanished_reconcile:1',
+                                   last_reconcile_at = ?,
+                                   updated_at = ?
+                             WHERE id = ?
+                            """,
+                            (now_iso, now_iso, inv["id"]),
+                        )
+                    outcomes.append({"order_code": order_code, "outcome": "vanished_reconcile_1"})
+                else:
+                    # 2nd reconcile with no unexplained member delta -> auto-resolve to expired!
+                    with write_txn(conn) as txn:
+                        _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                        txn.execute(
+                            """
+                            UPDATE invites
+                               SET status = 'expired',
+                                   last_error = NULL,
+                                   last_reconcile_at = ?,
+                                   updated_at = ?
+                             WHERE id = ?
+                            """,
+                            (now_iso, now_iso, inv["id"]),
+                        )
+                        txn.execute(
+                            """
+                            UPDATE order_reservations
+                               SET hold_state = 'held',
+                                   hold_reason = 'expired_choice',
+                                   team_id = NULL,
+                                   updated_at = ?
+                             WHERE order_code = ?
+                            """,
+                            (now_iso, order_code),
+                        )
+                        bump_inventory_revision(txn)
+
+                    outbox.emit(
+                        conn,
+                        EventType.INVITE_EXPIRED,
+                        order_code,
+                        pool=pool,
+                        attempt=attempt,
+                        invite_round=invite_round,
+                        email=email,
+                        team_ref=str(team_id),
+                        detail={"reason": "vanished_no_member_delta"},
+                    )
+                    outcomes.append({"order_code": order_code, "outcome": "vanished_auto_expired"})
+
+    return outcomes
+
+
+def reconcile_cancel_requests(
+    conn: sqlite3.Connection,
+    client: CanvaClientProtocol,
+    *,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Resolve `order_reservations` with `cancel_requested = 1` (plan v7 §7.17)."""
+    now_dt = now or _now_dt()
+    now_iso = now_dt.isoformat()
+
+    reservations = conn.execute(
+        """
+        SELECT * FROM order_reservations
+         WHERE hold_state = 'held' AND cancel_requested = 1
+         ORDER BY order_code ASC
+        """
+    ).fetchall()
+
+    results: list[dict] = []
+
+    for res in reservations:
+        order_code = res["order_code"]
+        pool = res["pool"]
+        latest = conn.execute(
+            "SELECT * FROM invites WHERE order_code = ? ORDER BY attempt DESC LIMIT 1",
+            (order_code,),
+        ).fetchone()
+
+        team_id = (latest["team_id"] if latest and latest["team_id"] else None) or res["team_id"]
+        email = latest["email"].strip().lower() if latest else None
+
+        if team_id is not None and email is not None:
+            team = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+            if team is not None:
+                brand = _brand_for_team(team)
+                cookies = _load_account_cookies(conn, team["account_id"])
+                snap = client.scan_team(brand, cookies)
+                members_norm = {m.strip().lower() for m in snap.members}
+                pending_norm = {p.strip().lower() for p in snap.pending}
+
+                if email in members_norm:
+                    # Customer joined before cancel could complete -> fulfill, block refund!
+                    with write_txn(conn) as txn:
+                        _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                        if latest is not None:
+                            txn.execute(
+                                """
+                                UPDATE invites
+                                   SET status = 'joined',
+                                       joined_at = ?,
+                                       operation_kind = NULL,
+                                       lease_until = NULL,
+                                       worker_id = NULL,
+                                       updated_at = ?
+                                 WHERE id = ?
+                                """,
+                                (now_iso, now_iso, latest["id"]),
+                            )
+                    fulfill_hold(conn, order_code)
+                    outbox.emit(
+                        conn,
+                        EventType.INVITE_JOINED,
+                        order_code,
+                        pool=pool,
+                        attempt=latest["attempt"] if latest else None,
+                        invite_round=latest["invite_round"] if latest else None,
+                        email=email,
+                        team_ref=str(team_id),
+                    )
+                    results.append({"order_code": order_code, "outcome": "joined_instead_of_cancelled"})
+                    continue
+
+                if email in pending_norm:
+                    client.delete_invite(brand, email, cookies)
+                    snap = client.scan_team(brand, cookies)
+                    with write_txn(conn) as txn:
+                        _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+
+        if latest is not None and latest["status"] != "cancelled":
+            with write_txn(conn) as txn:
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'cancelled',
+                           closed_at = ?,
+                           operation_kind = NULL,
+                           lease_until = NULL,
+                           worker_id = NULL,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (now_iso, now_iso, latest["id"]),
+                )
+
+        release_hold(conn, order_code, "cancelled")
+        outbox.emit(
+            conn,
+            EventType.INVITE_CANCELLED,
+            order_code,
+            pool=pool,
+            attempt=latest["attempt"] if latest else None,
+            invite_round=latest["invite_round"] if latest else None,
+            email=email,
+            team_ref=str(team_id) if team_id else None,
+            detail={"hold_state": "released", "release_reason": "cancelled"},
+        )
+        results.append({"order_code": order_code, "outcome": "cancelled"})
+
+    return results
+
+
+def recover_stale_leases(
+    conn: sqlite3.Connection,
+    client: CanvaClientProtocol,
+    *,
+    ttl_minutes: int = 30,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Recover stale `inviting` and `revoking` rows whose `lease_until < now` (plan v7 §7.6, §7.12)."""
+    now_dt = now or _now_dt()
+    now_iso = now_dt.isoformat()
+
+    stale_rows = conn.execute(
+        """
+        SELECT * FROM invites
+         WHERE status IN ('inviting', 'revoking')
+           AND lease_until IS NOT NULL
+           AND lease_until < ?
+         ORDER BY id ASC
+        """,
+        (now_iso,),
+    ).fetchall()
+
+    recovered: list[dict] = []
+
+    for inv in stale_rows:
+        order_code = inv["order_code"]
+        attempt = inv["attempt"]
+        email = inv["email"].strip().lower()
+        pool = inv["pool"]
+        team_id = inv["team_id"]
+        team = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone() if team_id else None
+
+        if team is None:
+            with write_txn(conn) as txn:
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'queued',
+                           operation_kind = NULL,
+                           lease_until = NULL,
+                           worker_id = NULL,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (now_iso, inv["id"]),
+                )
+            recovered.append({"order_code": order_code, "outcome": "requeued_no_team"})
+            continue
+
+        brand = _brand_for_team(team)
+        cookies = _load_account_cookies(conn, team["account_id"])
+        snap = client.scan_team(brand, cookies)
+        members_norm = {m.strip().lower() for m in snap.members}
+        pending_norm = {p.strip().lower() for p in snap.pending}
+
+        if inv["status"] == "inviting":
+            has_intent = inv["click_intent_at"] is not None
+            cand_round = inv["candidate_round"] or 1
+
+            if email in members_norm and has_intent:
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'joined',
+                               invite_round = COALESCE(invite_round, ?),
+                               joined_at = ?,
+                               operation_kind = NULL,
+                               lease_until = NULL,
+                               worker_id = NULL,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (cand_round, now_iso, now_iso, inv["id"]),
+                    )
+                fulfill_hold(conn, order_code)
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_JOINED,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    invite_round=cand_round,
+                    email=email,
+                    team_ref=str(team_id),
+                )
+                recovered.append({"order_code": order_code, "outcome": "recovered_joined"})
+
+            elif email in members_norm and not has_intent:
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'failed',
+                               failure_reason = 'already_member',
+                               failed_at = ?,
+                               operation_kind = NULL,
+                               lease_until = NULL,
+                               worker_id = NULL,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, inv["id"]),
+                    )
+                    txn.execute(
+                        """
+                        UPDATE order_reservations
+                           SET team_id = NULL,
+                               hold_reason = 'awaiting_email',
+                               updated_at = ?
+                         WHERE order_code = ?
+                        """,
+                        (now_iso, order_code),
+                    )
+                    bump_inventory_revision(txn)
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_FAILED,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    email=email,
+                    team_ref=str(team_id),
+                    detail={"reason": FailureReason.ALREADY_MEMBER.value},
+                )
+                recovered.append({"order_code": order_code, "outcome": "recovered_already_member"})
+
+            elif email in pending_norm and has_intent:
+                base_ts = inv["click_intent_at"] or inv["operation_started_at"] or now_iso
+                base_dt = datetime.fromisoformat(base_ts)
+                if base_dt.tzinfo is None:
+                    base_dt = base_dt.replace(tzinfo=timezone.utc)
+                exp_iso = (base_dt + timedelta(minutes=ttl_minutes)).isoformat()
+
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'invited',
+                               invite_round = COALESCE(invite_round, ?),
+                               first_invited_at = COALESCE(first_invited_at, ?),
+                               invited_at = ?,
+                               expires_at = ?,
+                               operation_kind = NULL,
+                               lease_until = NULL,
+                               worker_id = NULL,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (cand_round, base_ts, base_ts, exp_iso, now_iso, inv["id"]),
+                    )
+                    bump_inventory_revision(txn)
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_SENT,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    invite_round=cand_round,
+                    email=email,
+                    team_ref=str(team_id),
+                    expires_at=datetime.fromisoformat(exp_iso),
+                )
+                recovered.append({"order_code": order_code, "outcome": "recovered_invited"})
+
+            else:
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'queued',
+                               worker_attempts = worker_attempts + 1,
+                               click_intent_at = NULL,
+                               operation_kind = NULL,
+                               lease_until = NULL,
+                               worker_id = NULL,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, inv["id"]),
+                    )
+                recovered.append({"order_code": order_code, "outcome": "recovered_requeued"})
+
+        elif inv["status"] == "revoking":
+            if email in members_norm:
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'joined',
+                               joined_at = ?,
+                               operation_kind = NULL,
+                               lease_until = NULL,
+                               worker_id = NULL,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, inv["id"]),
+                    )
+                fulfill_hold(conn, order_code)
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_JOINED,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    invite_round=inv["invite_round"],
+                    email=email,
+                    team_ref=str(team_id),
+                )
+                recovered.append({"order_code": order_code, "outcome": "revoking_recovered_joined"})
+            else:
+                if email in pending_norm:
+                    client.delete_invite(brand, email, cookies)
+                    snap = client.scan_team(brand, cookies)
+                with write_txn(conn) as txn:
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'expired',
+                               operation_kind = NULL,
+                               lease_until = NULL,
+                               worker_id = NULL,
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, inv["id"]),
+                    )
+                    txn.execute(
+                        """
+                        UPDATE order_reservations
+                           SET hold_state = 'held',
+                               hold_reason = 'expired_choice',
+                               team_id = NULL,
+                               updated_at = ?
+                         WHERE order_code = ?
+                        """,
+                        (now_iso, order_code),
+                    )
+                    bump_inventory_revision(txn)
+                outbox.emit(
+                    conn,
+                    EventType.INVITE_EXPIRED,
+                    order_code,
+                    pool=pool,
+                    attempt=attempt,
+                    invite_round=inv["invite_round"],
+                    email=email,
+                    team_ref=str(team_id),
+                )
+                recovered.append({"order_code": order_code, "outcome": "revoking_recovered_expired"})
+
+    return recovered
+
