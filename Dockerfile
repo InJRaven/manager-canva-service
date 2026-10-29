@@ -1,42 +1,85 @@
-# syntax=docker/dockerfile:1
+# Multi-stage Dockerfile for vhps-canva-service
+#
+# Targets:
+#   1. `service` (default): Lightweight 100% browserless Python image (~150MB)
+#      for running the Internal API (:8080), Admin UI (:8081), and Worker loop.
+#      Mints Castle (`B`) and Fingerprint (`F`) tokens in pure Python and fetches
+#      reCAPTCHA Enterprise (`I`) tokens over HTTP from `CANVA_I_TOKEN_URL`.
+#   2. `itoken`: Linux container with Chromium + Xvfb virtual display for running
+#      the account-independent `tools/i_token_server.py` microservice (:8787).
 
-# Base: Playwright's official Python image, pinned to match playwright==1.64.1
-# (see pyproject.toml / uv.lock). Confirmed tag exists via
-# `curl https://mcr.microsoft.com/v2/playwright/python/tags/list` (2026-10-25).
-FROM mcr.microsoft.com/playwright/python:v1.64.1-noble
+FROM python:3.12-slim AS base
 
-# Node.js 20.x — worker shells out to `node` for the vendored anti-bot VM (worker/vm_port/).
-# xvfb — real (non-headless) Chromium needs a virtual display; Canva blocks headless via Cloudflare.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs xvfb \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-# uv — pinned, used to install from the lockfile.
-RUN pip install --no-cache-dir uv==0.13.5
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
 
-# Non-root user. Owns /app so `uv sync` and runtime writes (sqlite db, secrets/) work.
-RUN groupadd -r canva \
-    && useradd -r -g canva -d /app -s /usr/sbin/nologin canva \
-    && mkdir -p /app/data /app/secrets \
-    && chown -R canva:canva /app
+# Install curl for container healthchecks
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY --chown=canva:canva pyproject.toml uv.lock ./
-USER canva
-RUN uv sync --frozen --no-dev
+# Install Python dependencies
+COPY pyproject.toml ./
+RUN pip install --upgrade pip && \
+    pip install \
+        "bcrypt>=5.0.0" \
+        "cryptography>=50.0.2" \
+        "curl-cffi>=0.16.3" \
+        "email-validator>=2.3.0" \
+        "fastapi>=0.162.0" \
+        "google-auth>=2.62.0" \
+        "gspread>=6.2.1" \
+        "httpx>=0.28.1" \
+        "jinja2>=3.1.6" \
+        "pydantic>=2.14.1" \
+        "python-multipart>=0.0.32" \
+        "uvicorn[standard]>=0.54.0"
 
-COPY --chown=canva:canva . .
+COPY app ./app
+COPY admin_ui ./admin_ui
+COPY sheets ./sheets
+COPY worker ./worker
+COPY tools ./tools
+COPY tests ./tests
+
+RUN mkdir -p /app/data /app/secrets
+
+# -----------------------------------------------------------------------------
+# Target 1: `service` (100% browserless API / Admin UI / Worker)
+# -----------------------------------------------------------------------------
+FROM base AS service
 
 EXPOSE 8080 8081
 
-# Internal API healthcheck (stdlib only, no curl needed in the running container).
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/v1/healthz', timeout=3).status == 200 else 1)"
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
 
-# app.main:app is pending (not written yet) — see docs/DEPLOY.md.
-# xvfb-run wraps uvicorn so Playwright gets a real X display instead of --headless.
-CMD ["xvfb-run", "-a", "uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+# -----------------------------------------------------------------------------
+# Target 2: `itoken` (Chromium + Xvfb headful-in-RAM I-Token Microservice)
+# -----------------------------------------------------------------------------
+FROM base AS itoken
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    chromium \
+    xvfb \
+    xauth \
+    fonts-liberation \
+    libnss3 \
+    libxss1 \
+    libasound2 \
+    libatk-bridge2.0-0 \
+    libgtk-3-0 \
+    libdrm2 \
+    libgbm1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install "playwright>=1.50.0"
+
+ENV CHROME_BIN=/usr/bin/chromium
+
+EXPOSE 8787
+
+CMD ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1920x1080x24", "python", "tools/i_token_server.py", "--host", "0.0.0.0", "--port", "8787"]

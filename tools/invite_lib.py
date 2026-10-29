@@ -310,16 +310,19 @@ def mint_i_token_cdp(
             else:
                 prof = Path(tempfile.gettempdir()) / f"canva_itok_profile_{port}"
                 prof.mkdir(parents=True, exist_ok=True)
+            cmd = [
+                exe,
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={prof}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--window-position=-32000,-32000",
+            ]
+            if os.name != "nt":
+                cmd.extend(["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
+            cmd.append(LOGIN_URL)
             subprocess.Popen(
-                [
-                    exe,
-                    f"--remote-debugging-port={port}",
-                    f"--user-data-dir={prof}",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--window-position=-32000,-32000",
-                    LOGIN_URL,
-                ],
+                cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

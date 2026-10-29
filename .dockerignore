@@ -1,0 +1,13 @@
+.git
+.venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+secrets/
+screenshots/
+storage_state*.json
+data/
+.env
+.env.*
+!.env.example
