@@ -1,8 +1,9 @@
 """Cleanest isolation: take the browser's REAL assess body (intercept+abort),
-swap ONLY the B token with a Node-minted one, keep F+I+payload identical, replay.
+swap ONLY the B token with a pure-Python minted one (castle_codec.mint_castle_token),
+keep F+I+payload identical, replay.
 
-  pass (A:"B") -> Node-minted B is a valid Castle token -> headless B viable.
-  fail (A:"C") -> Node B is a stub (needs the browser's Castle runtime).
+  pass (A:"B") -> Pure-Python minted B is a valid Castle token -> headless B viable.
+  fail (A:"C") -> B rejected.
 
     run from tools/:  uv run python p0_swap_b.py
 """
@@ -12,6 +13,7 @@ import time
 from pathlib import Path
 
 import invite_lib as L
+from castle_codec import mint_castle_token
 from curl_cffi import requests as cffi
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,7 +23,14 @@ EMAIL = "datpham03.work@gmail.com"
 BASE = "https://www.canva.com/_ajax"
 
 
-def node_b():
+def python_b(ck=None):
+    cid = (ck or {}).get("__cuid")
+    return mint_castle_token(cid=cid, warm=True)
+
+
+def node_b(ck=None):
+    if not (VM_DIR / "mint_b_warm.js").exists():
+        return python_b(ck)
     r = subprocess.run(["node", "mint_b_warm.js"], cwd=str(VM_DIR), capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         raise RuntimeError(r.stderr[:200])
@@ -88,13 +97,22 @@ def main():
         # control: unmodified real body replay (should pass)
         out["control_unmodified"] = replay(ck, cap["headers"], json.loads(json.dumps(base)))
 
-        # swap only B with Node-minted
-        swapped = json.loads(json.dumps(base))
-        blk = swapped.get("G") or swapped.get("D")
-        for t in blk["B"]:
+        # swap only B with pure-Python castle_codec.mint_castle_token()
+        swapped_py = json.loads(json.dumps(base))
+        blk_py = swapped_py.get("G") or swapped_py.get("D")
+        for t in blk_py["B"]:
             if t["A"] == "B":
-                t["B"] = node_b()
-        out["swap_B_node"] = replay(ck, cap["headers"], swapped)
+                t["B"] = python_b(ck)
+        out["swap_B_python"] = replay(ck, cap["headers"], swapped_py)
+
+        # swap only B with Node-minted if vm_port exists
+        if (VM_DIR / "mint_b_warm.js").exists():
+            swapped = json.loads(json.dumps(base))
+            blk = swapped.get("G") or swapped.get("D")
+            for t in blk["B"]:
+                if t["A"] == "B":
+                    t["B"] = node_b(ck)
+            out["swap_B_node"] = replay(ck, cap["headers"], swapped)
 
         print(json.dumps(out, indent=1, ensure_ascii=False))
     finally:

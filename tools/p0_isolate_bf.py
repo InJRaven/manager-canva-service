@@ -1,35 +1,36 @@
 """Isolate which token blocks a headless assess.
 
-Four combos of B (browser-minted vs Node-minted) x F (browser-captured-fresh vs
-Node-minted), all sent via plain HTTP assess. Compare which pass (A:"B") vs
-denied (A:"C"). This pins whether B, F, or both must come from a real browser.
+Four combos of B (browser-minted vs Python-minted) x F (browser-captured-fresh vs
+Python-minted), all sent via plain HTTP assess. Compare which pass (A:"B") vs
+denied (A:"C").
 
     run from tools/:  uv run python p0_isolate_bf.py
 """
 import json
-import subprocess
+import time
 from pathlib import Path
 
 import invite_lib as L
+from castle_codec import mint_castle_token, mint_f_token
 from curl_cffi import requests as cffi
 
 ROOT = Path(__file__).resolve().parent.parent
-VM_DIR = ROOT.parent / "vm_port"
 BRAND = "BAG6XrpQdbQ"
 EMAIL = "datpham03.work@gmail.com"
 ROLE = "C"
 BASE = "https://www.canva.com/_ajax"
 
 
-def node(script):
-    r = subprocess.run(["node", script], cwd=str(VM_DIR), capture_output=True, text=True, timeout=60)
-    if r.returncode != 0:
-        raise RuntimeError(f"{script}: {r.stderr[:200]}")
-    return r.stdout.strip()
+def py_b(ck=None):
+    return mint_castle_token(cid=(ck or {}).get("__cuid"), warm=True)
+
+
+def py_f(ck=None):
+    return mint_f_token(cid=(ck or {}).get("__cuid"))
 
 
 def browser_mint_b(page):
-    js = Path("mint_b_browser.js").read_text(encoding="utf-8")
+    js = (Path(__file__).resolve().parent / "mint_b_browser.js").read_text(encoding="utf-8")
     return page.evaluate(js)
 
 
@@ -59,7 +60,6 @@ def browser_fresh_F(page):
             if b.count():
                 b.first.click()
                 break
-        import time
         deadline = time.time() + 20
         while "body" not in captured and time.time() < deadline:
             page.wait_for_timeout(300)
@@ -93,13 +93,12 @@ def main():
     try:
         ck = L._cookies(ctx)
         bF, bB = browser_fresh_F(page)      # fresh browser F + B
-        nB, nF = node("mint_b.js"), node("mint_f.js")
 
         out = {}
         out["browserB_browserF"] = assess(ck, bB, bF)
-        out["browserB_nodeF"] = assess(ck, browser_mint_b(page), nF)
-        out["nodeB_browserF"] = assess(ck, node("mint_b.js"), bF)
-        out["nodeB_nodeF"] = assess(ck, node("mint_b.js"), node("mint_f.js"))
+        out["browserB_pythonF"] = assess(ck, browser_mint_b(page), py_f(ck))
+        out["pythonB_browserF"] = assess(ck, py_b(ck), bF)
+        out["pythonB_pythonF"] = assess(ck, py_b(ck), py_f(ck))
         print(json.dumps(out, indent=1, ensure_ascii=False))
     finally:
         p.stop()

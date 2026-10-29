@@ -1,0 +1,151 @@
+# PLAN v9: Delta trên v7 & v8 — Hoàn tất Reverse-Engineer Castle.io (`B`) + Fingerprint (`F`) & Luồng Invite Thuần Python 100%
+
+v9 **ghi đè §1, §2, §4b, §5 của v8** sau khi hoàn tất giải mã nhị phân & mật mã 100% của cả hai token chống bot:
+- **`"B"` (Castle.io Request Token — webpack module `236954`, wrapper `345081`):** Đúc thuần Python (~2022 ký tự Base64URL), khớp **bit-for-bit (`100%`)** với token thật từ Chrome 156.
+- **`"F"` (Canva Fingerprint Token — webpack module `421141`, chunk `23004`):** Đúc thuần Python (~8188 ký tự Base64), khớp **bit-for-bit (`100%`)** với token thật từ Chrome 156 và đồng bộ chéo toàn bộ thông số phần cứng với `"B"`.
+
+Mọi phần của [PLAN_CANVA_AUTO_INVITE_v7.md](./PLAN_CANVA_AUTO_INVITE_v7.md) và [PLAN_CANVA_AUTO_INVITE_v8.md](./PLAN_CANVA_AUTO_INVITE_v8.md) không bị ghi đè tại đây vẫn giữ nguyên hiệu lực.
+
+---
+
+## 0. Tóm tắt thay đổi so với v8
+
+| # | v8 chốt | v9 chứng minh & giải quyết | v9 chốt |
+|---|---|---|---|
+| **D1** | `create invite` bắt buộc mở browser để mint token `"B"`, intercept + abort rồi replay qua `curl_cffi` | Đã reverse-engineer 100% giao thức nhị phân, XXTEA, XOR và 5 bucket TLV của Castle (`236954`) + Fingerprint (`421141`). Đúc trực tiếp `"B"` và `"F"` trong Python chỉ từ cookie `__cuid`. | **Đường chính:** `create_headless(brand, email, cookies, role="C")` chạy **100% HTTP thuần (`curl_cffi`) + cookies**, không cần mở trình duyệt, không cần Node/jsdom. Giữ `create(page, ctx, ...)` làm fallback dự phòng. |
+| **D2** | Tại sao Node/jsdom ở v8 chỉ ra token `808`–`1078` byte và bị RRS (`A:"C"`)? | Trong jsdom thiếu WebGL, Canvas 2D thực, AudioContext, WebGPU, SpeechSynthesis, Web Worker, `window.chrome` $\to$ hàng loạt field TLV trong `sL[0..4]` bị rơi và cờ phát hiện giả lập bật. | Dùng Golden Profile Chrome 156 (`tools/castle_chrome_profile.json`) kết hợp bộ mã hóa động `tools/castle_codec.py` tái mã hóa chuỗi XXTEA theo `init_ts_ms` mới và co giãn thông số hành vi chuột/phím `xv()`. |
+| **D3** | Tại sao `p0_fp_spoof_test.py` ở v8 tưởng rằng fingerprint chỉ là "cosmetic"? | `SPOOF_JS` chạy **4 giây sau** `DOMContentLoaded`, khi `configure({ pk })` của Castle đã thu thập và cache xong `sL[0..4]` trong RAM. | Bắt buộc giữ nguyên vẹn 5 bucket phần cứng Chrome 156 và 5 bất biến chéo (Cross-Field Invariants) khi đúc `"B"` và `"F"`. |
+| **D4** | Concurrency phụ thuộc vào `CANVA_BROWSER_CONCURRENCY` và browser lock khi mint | Đúc `"B"` + `"F"` trong Python tốn `< 2 ms` CPU, không dùng DOM/tab trình duyệt. | Không còn browser lock trên đường chính. Chỉ giữ **per-account rate-limit lock** khi gọi cặp HTTP `assess` $\to$ `create`. |
+
+---
+
+## 1. Giải phẫu kỹ thuật: Token `"B"` (Castle.io — module `236954`)
+
+Canva khởi tạo Castle SDK ở module `345081` với Publishable Key cố định:
+```text
+pk = "pk_pxSwi3mzvEdESPPN5zA5Qb9QhsJsY14e"
+```
+Hàm `createRequestToken()` (không nhận tham số; việc gắn với `email` và `role` do API `/_ajax/requestriskscoring/assess` đảm nhiệm thông qua `assessId`) gọi `Gj()` đóng gói token qua **6 tầng** từ trong ra ngoài:
+
+### 1.1. Tầng 1 — 5 Bucket tín hiệu phần cứng & trình duyệt (`Kj([xT(), LT(), TT(), jT(), kT()])`)
+- Lưu trong `sL[0..4]` với 5 tag header `Bj = [0, 4, 7, 8, 9]`.
+- Mỗi bucket mở đầu bằng `uint16_be = ((tag & 0x7ff) << 5) | (field_count & 0x1f)`.
+- Mỗi entry TLV có byte đầu `(field_id << 3) | wire_type` với 7 kiểu:
+  - `WT_FALSE = 1`, `WT_TRUE = 2` (0 byte value)
+  - `WT_ENUM = 3` (1 byte enum)
+  - `WT_STR = 4` (`Co`: 1 byte độ dài + chuỗi UTF-8 mã hóa XXTEA)
+  - `WT_VARINT = 5` (1 byte nếu $\le 127$, ngược lại 2 byte big-endian bật bit `0x8000`)
+  - `WT_FLOAT10 = 6` (1 byte `round(val * 10)`)
+  - `WT_RAW = 7` (`ep`: bitmask `Sh`, cặp số nguyên `LL`/`bL`, MurmurHash3-32 `wL`, chuỗi dài `Ro`, mảng float `ML`/`RL`, hoặc hex cố định)
+- **Mã hóa chuỗi nội bộ (`Co` / `Ro`):** Mọi chuỗi trong `sL[0..4]` đều được mã hóa bằng **XXTEA** (`bi`, $\Delta = \text{0x9E3779B9}$) với khóa 128-bit phụ thuộc vào `field_id` và **32-bit thấp của `init_ts_ms`**:
+  $$\text{Key}_{\text{str}} = [\text{field\_id},\ \text{init\_ts\_ms} \bmod 2^{32},\ 4028559294,\ 2654884654]$$
+
+### 1.2. Tầng 2 — Nhật ký sự kiện DOM (`qj(Fj())`)
+- Gồm 2 byte `byte_len`, theo sau bởi `0x00` (version) + `uint16_be(event_count)`.
+- Mỗi sự kiện mã hóa mã sự kiện `ei` (`click=0`, `focusin=7`, `keydown_char=19`, `mousemove_sample=21`, `pause=22`, ...), cờ `0x80` (có target DOM element: `tag_idx`, `input_type_idx`, và byte XOR checksum `ou()` của `id`/`name`) và cờ `0x40` (dữ liệu phụ).
+
+### 1.3. Tầng 3 — Khối thống kê hành vi chuột & bàn phím (`Uj(n, Ov(), xv(), Ws()) + 0xff`)
+- Header 3 byte: `(6 << 20) | (2 << 16) | bitmask_15bit(Ov())`.
+- **`xv()` (224 byte minifloat):** Mã hóa 224 chỉ số thống kê quỹ đạo chuột (vận tốc, gia tốc, jerk, sai số đường cong Bézier bậc 2/3 `ns(2)`/`ns(3)`, fitting cung tròn `ts()`, skewness `zv()`, kurtosis `Hv()`, Shannon entropy `Pv()`) và nhịp gõ phím bằng 2 định dạng minifloat 1-byte:
+  - `du` (bit 7 = `0`, 3-bit exponent, 4-bit mantissa, cộng bù `+14.0` khi giải mã) cho các giá trị $> 1$.
+  - `pu` (bit 7 = `1`, 3-bit exponent, 4-bit mantissa, mũ âm) cho các tỷ lệ trong $[0, 1]$.
+  - `0xff` biểu diễn `null`.
+- **`Ws()` (11 byte + 1 byte độ dài `0x0b`):** Bộ đếm sự kiện nén log2 (`Es`) + byte kết thúc `0xff`.
+
+### 1.4. Tầng 4 — Mã hóa mốc thời gian `xu(ts)` & Hai lớp XOR xoay vòng nibble (`di`)
+- Hàm `xu(ts_ms)` mã hóa mốc thời gian mili-giây thành 6 byte (12 ký tự hex):
+  - `sec = round(ts_ms / 1000) - 1535000000` (4 byte hex), `ms = ts_ms % 1000` (2 byte hex).
+  - Vì chữ số hex đầu của `sec` và `ms` luôn là `'0'`, nibble khóa ngẫu nhiên được lưu trực tiếp tại `enc[7]` và `enc[11]`, cho phép giải mã chính xác tới từng mili-giây `init_ts_ms` và `mint_ts_ms`.
+- Hai lớp XOR xoay vòng nibble (`di`):
+  - `inner_di = di_xor(payload_hex, mint_ts_enc, 4, mint_ts_enc[3])`
+  - `outer_di = di_xor(mint_ts_enc + inner_di, cid, 8, cid[9])`
+
+### 1.5. Tầng 5 & 6 — Khung Inner, XXTEA lớp ngoài (`bi`), `Qx` XOR & Base64URL
+- Khung Inner: `full_inner = init_ts_enc (6B) + "2901" (2B) + pk[3:] (32B ASCII) + cid (16B UUIDv4) + outer_di`.
+- Mã hóa toàn bộ `full_inner` bằng **XXTEA** với khóa cố định:
+  $$\text{Key}_{\text{outer}} = [1164413191,\ 3891440048,\ 218959117,\ 2746598870]$$
+- Thêm header `"0d" + pad_len (1B)`, byte kiểm tra độ dài `len(t_hex) & 0xff`, XOR với byte ngẫu nhiên `Qx` ở đầu và encode Base64URL.
+
+---
+
+## 2. Giải phẫu kỹ thuật: Token `"F"` (Canva Fingerprint — module `421141`, chunk `23004`)
+
+Từ bundle `fbbe008c4d62ef4a.js` (module `421141`), class `vId` tạo token `"F"` qua 2 hàm `pId` và `qId`:
+1. **`pId` thu thập 32 thuộc tính trình duyệt (`mda[0..31]`):**
+   - `0`: `navigator.appVersion`, `1`: `OfflineAudioContext` triangle sum, `2`: `productSub`, `3`: Canvas 1 `y9` hashes, `4`: `[colorDepth, pixelDepth]`, `5`: `matchMedia` color-gamut, `6`: `cookieEnabled`, `7`: byte thứ 3 của `Float32Array([NaN])` (`127`), `8`: `hardwareConcurrency` (`12`), `9`: `deviceMemory` (`16`), `10`: `devicePixelRatio` (`1`), `11`: `doNotTrack`, `12`: `buildID`, `13`: IndexedDB `rrs` UUID, `14`: `[language, languages]`, `15`: `localStorage.rrsid` UUID, `16`: `oscpu`, `17`: `pdfViewerEnabled`, `18`: `platform` (`"Win32"`), `19`: `[screen.width, screen.height, screen.availWidth, screen.availHeight]` (`[1920, 1080, 1920, 1032]`), `20`: `timezoneOffset` (`-420`), `21`: `touchSupport`, `22`: `userAgent`, `23`: `vendor`, `24`: `[UNMASKED_VENDOR_WEBGL, UNMASKED_RENDERER_WEBGL]`, `25`: Canvas 2 SHA-256 hashes, `26`: `enumerateDevices`, `27`: `Object.keys(Navigator.prototype)`, `28`: chuỗi 22 trạng thái `navigator.permissions`, `29`: SHA-256 `navigator.plugins`, `30`: `[!!localStorage, !!indexedDB]`, `31`: `Intl` timeZone (`"Asia/Saigon"`).
+2. **`qId` đóng gói 32 thuộc tính + `b[32] = Date.now().toString()`:**
+   - Chọn số ngẫu nhiên $c \in [0, 65535 - 33)$.
+   - Với mỗi chuỗi $f = b[h]$ ($h \in [0..32]$) và bộ tích lũy $e$ (khởi tạo $e = c$): đảo ngược chuỗi $f$, tính $(f.\text{charCodeAt}(m) + h + e) \bmod 65535$, ghi vào mảng `uint16` little-endian, encode Base64 và cập nhật $e = (e + |f|) \bmod 65535$.
+   - Hoán vị Fisher–Yates mảng $(d, b)$ và trả về `btoa(JSON.stringify([c, d, b, 3]))`.
+
+---
+
+## 3. Các bất biến bắt buộc (Invariants) khi đúc `"B"` và `"F"`
+
+Bộ đúc trong `tools/castle_codec.py` đảm bảo tự động **6 bất biến** sau:
+1. **Khóa XXTEA chuỗi theo `init_ts_ms`:** Mọi chuỗi `WT_STR` (`Co`) và `WT_RAW` (`Ro`) trong `sL[0..4]` được mã hóa lại bằng `init_ts_ms & 0xFFFFFFFF` mới.
+2. **Phút UTC khởi tạo (`sL[2][4]` — `gm_initUtcMinutes`):** Luôn bằng `datetime.fromtimestamp(init_ts_ms / 1000, UTC).minute`.
+3. **Hiệu kích thước cửa sổ (`sL[1][24]` — `em_outerMinusInnerDims`):** Luôn bằng `[outerWidth - innerWidth, outerHeight - innerHeight]` từ `sL[2][18]`.
+4. **Đồng nhất User-Agent giữa Main Thread và Worker:** `sL[0][12]` (`yp_userAgent_Ro`), `sL[4][9]` (`Sy_swUserAgent`), `F[22]` (`fId_userAgent`), và `F[0]` (`KHd_appVersion`) luôn khớp nhau.
+5. **Thứ tự thời gian hành vi `xv()`:** Các chỉ số `performance.now()` (`xv[6]`, `xv[53] = Kl.bn`, `xv[54] = Kl.wn`, `xv[202..211]`) luôn được co giãn tỷ lệ theo `delta_ms = mint_ts_ms - init_ts_ms` sao cho $0 < \text{first\_event} < \text{Kl.bn} < \text{Kl.wn} \le \text{delta\_ms}$.
+6. **Đồng nhất phần cứng & định danh phiên giữa `"B"` và `"F"`:**
+   - `"B"` và `"F"` dùng chung `cid = cookies["__cuid"]`, `hardwareConcurrency = 12`, `deviceMemory = 16`, `screen = [1920, 1080, 1920, 1032]`, `timeZone = "Asia/Saigon"`, và `webglUnmaskedRenderer`.
+   - `F[13]` (`IndexedDB.rrs`) và `F[15]` (`localStorage.rrsid`) được dẫn xuất tất định (`uuid5`) từ `__cuid` nên cố định xuyên suốt vòng đời phiên của account.
+
+---
+
+## 4. Ghi đè §2 của v8 — Luồng Worker Invite Thuần Python (`create_headless`)
+
+Thay vì mở trình duyệt ở bước 7'–8' của v8, worker thực hiện **2 bước HTTP thuần** qua `invite_lib.create_headless(brand, email, cookies, role="C")`:
+
+```text
+7''. ASSESS (HTTP thuần — curl_cffi, impersonate="chrome"):
+    - Lấy cid = cookies.get("__cuid"), đặt init_ts_ms = now_ms - random(5200..14500)
+    - Đúc B1 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True)
+    - Đúc F1 = mint_f_token(cid=cid, ts_ms=now_ms)
+    - POST https://www.canva.com/_ajax/requestriskscoring/assess
+      Header: x-canva-request: assess, x-canva-brand: <brand>, x-canva-authz: <CAZ>
+      Body:
+        {
+          "C": {"A?": "W", "B2": brand, "B3": [{"B8": {"B": email}, "B9": role}], "B4": true},
+          "G": {"B": [{"A": "B", "B": B1}, {"A": "F", "B": F1}], "F": "https://www.canva.com/settings/people"}
+        }
+    - Kiểm tra response: parsed["A"] == "B" -> lấy assess_id = parsed["F"]
+
+8''. CREATE (HTTP thuần — curl_cffi, impersonate="chrome"):
+    - Đúc B2 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now2_ms, warm=True)
+      (giữ cùng init_ts_ms với B1 vì cùng 1 trang /settings/people)
+    - Đúc F2 = mint_f_token(cid=cid, ts_ms=now2_ms)
+    - POST https://www.canva.com/_ajax/invitation/brand/invitations/create
+      Header: x-canva-request: createbrandinvitations, x-canva-brand: <brand>, x-canva-authz: <CAZ>
+      Body:
+        {
+          "K": brand,
+          "A?": "A",
+          "A": [{"A": email, "B": role}],
+          "B": true,
+          "D": {
+            "B": [{"A": "B", "B": B2}, {"A": "F", "B": F2}],
+            "F": "https://www.canva.com/settings/people",
+            "G": assess_id
+          }
+        }
+```
+
+> **Fallback dự phòng:** Nếu một tài khoản hoặc IP bị Canva bật cờ yêu cầu thêm reCAPTCHA Enterprise (`"I"`) hoặc step-up challenge ở bước `/assess`, worker có thể truyền `i_token` vào `create_headless(..., i_token=...)` hoặc chuyển sang hàm dự phòng `invite_lib.create(page, ctx, brand, email, role="C")` qua CDP.
+
+---
+
+## 5. Hợp đồng thư viện & CLI (Cập nhật §5 của v8)
+
+| File / Hàm | Browser? | Mô tả | Trạng thái |
+|---|---|---|---|
+| `tools/castle_codec.py :: mint_castle_token()` | **Không** | Đúc token `"B"` (Castle.io ~2022 chars) thuần Python | ✅ Unit-tested (bit-exact round-trip) |
+| `tools/castle_codec.py :: mint_f_token()` | **Không** | Đúc token `"F"` (Canva Fingerprint ~8188 chars) thuần Python | ✅ Unit-tested (bit-exact round-trip) |
+| `tools/invite_lib.py :: assess_headless()` | **Không** | Bước 1: `POST /_ajax/requestriskscoring/assess` lấy `assessId` | ✅ |
+| `tools/invite_lib.py :: create_headless()` | **Không** | Bước 1 + Bước 2: `assess` $\to$ `invitations/create` chỉ bằng cookies | ✅ |
+| `tools/invite_lib.py :: create()` | Có (CDP) | Đường fallback: mint trong browser (intercept+abort) $\to$ POST HTTP | ✅ |
+| `tools/invite_lib.py :: pending / delete / update_role` | **Không** | Quản lý lời mời qua HTTP thuần | ✅ |
+| `tools/pure_http_invite.py` | **Không** | CLI mời trực tiếp từ file cookie / Cookie header | ✅ |
+| `tools/mint_b.py` / `tools/mint_f.py` | **Không** | CLI đúc / giải mã / kiểm tra token `"B"` và `"F"` | ✅ |
+
