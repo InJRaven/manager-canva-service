@@ -2,7 +2,9 @@
 
 Mints Castle.io (`B`, module 236954) and Canva Fingerprint (`F`, module 421141)
 tokens purely in Python (`castle_codec.py`), acquires a fresh reCAPTCHA Enterprise
-(`I`) token via CDP if not explicitly provided, and executes the 2-step flow:
+(`I`) token (from a remote HTTP I-Token Microservice `--i-token-url` / `CANVA_I_TOKEN_URL`
+so worker machines need zero browser installed, or via local background CDP),
+and executes the 2-step flow:
   1. POST /_ajax/requestriskscoring/assess -> assessId
   2. POST /_ajax/invitation/brand/invitations/create -> invitation issued
 
@@ -13,6 +15,7 @@ Accepts cookies from:
 
 Usage:
   uv run python tools/pure_http_invite.py --brand BAG6XrpQdbQ --email user@example.com --cookies secrets/storage_state_acc2.json
+  uv run python tools/pure_http_invite.py --brand BAG6XrpQdbQ --email user@example.com --cookies secrets/storage_state_acc2.json --i-token-url http://127.0.0.1:8787/mint-i
 """
 
 from __future__ import annotations
@@ -70,7 +73,7 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(
-        description="Pure-Python Canva invite CLI (Castle B + Fingerprint F)"
+        description="Pure-Python Canva invite CLI (Castle B + Fingerprint F + Remote/Local I)"
     )
     parser.add_argument("--brand", required=True, help="Canva Brand ID (e.g. BAG6XrpQdbQ)")
     parser.add_argument("--email", required=True, help="Target email to invite")
@@ -80,7 +83,11 @@ def main() -> None:
         required=True,
         help="Path to storage_state.json / cookies JSON, or raw 'Cookie:' header string",
     )
-    parser.add_argument("--i-token", help="Optional reCAPTCHA Enterprise 'I' token for assess")
+    parser.add_argument("--i-token", help="Optional explicit reCAPTCHA Enterprise 'I' token")
+    parser.add_argument(
+        "--i-token-url",
+        help="Optional URL of the I-Token HTTP Microservice (e.g. http://127.0.0.1:8787/mint-i or env CANVA_I_TOKEN_URL)",
+    )
     parser.add_argument(
         "--assess-only",
         action="store_true",
@@ -91,7 +98,12 @@ def main() -> None:
     ck = parse_cookies_input(args.cookies)
     if args.assess_only:
         status, parsed, assess_id, _ = L.assess_headless(
-            args.brand, args.email, ck, role=args.role, i_token=args.i_token
+            args.brand,
+            args.email,
+            ck,
+            role=args.role,
+            i_token=args.i_token,
+            i_token_url=args.i_token_url,
         )
         print(
             json.dumps(
@@ -108,7 +120,12 @@ def main() -> None:
         return
 
     status, resp = L.create_headless(
-        args.brand, args.email, ck, role=args.role, i_token=args.i_token
+        args.brand,
+        args.email,
+        ck,
+        role=args.role,
+        i_token=args.i_token,
+        i_token_url=args.i_token_url,
     )
     print(
         json.dumps(

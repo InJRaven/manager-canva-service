@@ -12,10 +12,10 @@ Mọi phần của [PLAN_CANVA_AUTO_INVITE_v7.md](./PLAN_CANVA_AUTO_INVITE_v7.md
 
 | # | v8 chốt | v9 chứng minh & giải quyết | v9 chốt |
 |---|---|---|---|
-| **D1** | `create invite` bắt buộc mở browser để mint token `"B"`, intercept + abort rồi replay qua `curl_cffi` | Đã reverse-engineer 100% giao thức nhị phân, XXTEA, XOR và 5 bucket TLV của Castle (`236954`) + Fingerprint (`421141`). Đúc trực tiếp `"B"` và `"F"` trong Python chỉ từ cookie `__cuid`. | **Đường chính:** `create_headless(brand, email, cookies, role="C")` chạy **HTTP thuần (`curl_cffi`) + cookies** (tự động lấy token `"I"` ngầm qua CDP `< 200 ms` mà không đụng UI/DOM). Giữ `create(page, ctx, ...)` làm fallback dự phòng. |
+| **D1** | `create invite` bắt buộc mở browser để mint token `"B"`, intercept + abort rồi replay qua `curl_cffi` | Đã reverse-engineer 100% giao thức nhị phân, XXTEA, XOR và 5 bucket TLV của Castle (`236954`) + Fingerprint (`421141`). Đúc trực tiếp `"B"` và `"F"` trong Python chỉ từ cookie `__cuid`. | **Đường chính:** `create_headless(brand, email, cookies, role="C")` chạy **HTTP thuần (`curl_cffi`) + cookies**, lấy token `"I"` qua Microservice `tools/i_token_server.py` (`CANVA_I_TOKEN_URL`) để các máy worker **không cần cài trình duyệt hay Playwright**. Giữ `create(page, ctx, ...)` làm fallback dự phòng. |
 | **D2** | Tại sao Node/jsdom ở v8 chỉ ra token `808`–`1078` byte và bị RRS (`A:"C"`)? | Trong jsdom thiếu WebGL, Canvas 2D thực, AudioContext, WebGPU, SpeechSynthesis, Web Worker, `window.chrome` $\to$ hàng loạt field TLV trong `sL[0..4]` bị rơi và cờ phát hiện giả lập bật. | Dùng Golden Profile Chrome 156 (`tools/castle_chrome_profile.json`) kết hợp bộ mã hóa động `tools/castle_codec.py` tái mã hóa chuỗi XXTEA theo `init_ts_ms` mới và co giãn thông số hành vi chuột/phím `xv()`. |
 | **D3** | Tại sao `p0_fp_spoof_test.py` ở v8 tưởng rằng fingerprint chỉ là "cosmetic"? | `SPOOF_JS` chạy **4 giây sau** `DOMContentLoaded`, khi `configure({ pk })` của Castle đã thu thập và cache xong `sL[0..4]` trong RAM. | Bắt buộc giữ nguyên vẹn 5 bucket phần cứng Chrome 156 và 5 bất biến chéo (Cross-Field Invariants) khi đúc `"B"` và `"F"`. |
-| **D4** | Concurrency phụ thuộc vào `CANVA_BROWSER_CONCURRENCY` và browser lock khi mint | Đúc `"B"` + `"F"` trong Python tốn `< 2 ms` CPU, không dùng DOM/tab trình duyệt. | Không còn browser UI lock trên đường chính. Chỉ giữ **per-account rate-limit lock** khi gọi cặp HTTP `assess` $\to$ `create`. |
+| **D4** | Concurrency phụ thuộc vào `CANVA_BROWSER_CONCURRENCY` và browser lock khi mint | Đúc `"B"` + `"F"` trong Python tốn `< 2 ms` CPU; token `"I"` không gắn với cookie tài khoản nên 1 `i_token_server.py` (không cần đăng nhập Canva) cấp chung cho toàn bộ tài khoản và toàn bộ máy worker. | Không còn browser UI lock trên đường chính. Chỉ giữ **per-account rate-limit lock** khi gọi cặp HTTP `assess` $\to$ `create`. |
 
 ---
 
@@ -115,7 +115,7 @@ Bộ đúc trong `tools/castle_codec.py` đảm bảo tự động **6 bất bi�
 
 ---
 
-## 4. Ghi đè §2 của v8 — Luồng Worker Invite (`create_headless`) & 3 Bất Biến RRS Giữa `assess` $\leftrightarrow$ `create`
+## 4. Ghi đè §2 của v8 — Luồng Worker Invite (`create_headless`), 3 Bất Biến RRS & Kiến trúc I-Token Microservice (`i_token_server.py`)
 
 ### 4.1. Phân tích Nguyên nhân Gốc rễ Lỗi `assess_rejected` / `create_rejected` (Bản vá v9.1)
 
@@ -137,10 +137,14 @@ Qua đối chiếu thực nghiệm trên tài khoản thật (`acc2`, brand `BAG
      - **Chuỗi `F` trong `assess` và `F` trong `create` phải giống hệt nhau 100% (`F2 === F1`)** vì `this.Dmi()` (module `421141`) trả về cùng một Promise `F` đã cache trên trang. Nếu gọi `mint_f_token()` 2 lần riêng biệt tạo ra 2 chuỗi `F1 != F2` khác timestamp/permutation, bước `create` sẽ bị từ chối với `{"A?": "B", "A": "G", "B": "We can’t send your invitations for security reasons... RRS-..."}`.
      - **`B2` (`create`) và `B1` (`assess`) được đúc đồng thời trên cùng một trạng thái bộ nhớ trang:** cả hai có cùng `init_ts_ms`, cùng danh sách sự kiện DOM `events`, cùng vector hành vi chuột/phím 224-byte `behavior.xv` (tức dùng chung seed `rng`), và mốc thời gian đúc của `B2` sớm hơn `B1` đúng ~2ms (`mint_ts_ms(B2) = mint_ts_ms(B1) - 2`). Nếu đợi `assess` trả về sau ~400ms mới đúc `B2` với vector `xv` khác, RRS sẽ phát hiện lệch pha và trả về `create_rejected`.
 
-3. **Bất biến Token `"I"` (reCAPTCHA Enterprise) cho hành động `CREATE_BRAND_INVITATIONS`:**
+3. **Bất biến Token `"I"` (reCAPTCHA Enterprise) & Kiến trúc Tách Rời Trình Duyệt (`tools/i_token_server.py`):**
    - Cấu hình `/_ajax/requestriskscoring/config/actions` của Canva quy định cho `CREATE_BRAND_INVITATIONS`:
-     `{"A": [{"A": "B", "B": false}, {"A": "I", "B": false}, {"A": "F", "B": true}]}` (trong đó `"B": false` nghĩa là `optional: false` — bắt buộc).
-   - Hàm `mint_i_token_cdp()` trong `tools/invite_lib.py` tự động lấy token `"I"` tươi trong `< 200 ms` qua `window.grecaptcha.enterprise.execute('6LcUC1UrAAAAAAe0KkS8Q6dXNa54krxFy0MEo3-v', {action: 'CREATE_BRAND_INVITATIONS'})` trên phiên CDP ẩn mà hoàn toàn không cần thao tác DOM/UI (và tự động khởi chạy ngầm Thorium profile nếu cổng CDP `9333` chưa mở).
+     `{"A": [{"A": "B", "B": false}, {"A": "I", "B": false}, {"A": "F", "B": true}]}` (`"B": false` = bắt buộc).
+   - **Đặc tính mấu chốt đã chứng minh thực nghiệm:** Token `"I"` chỉ được Google ký trên bộ ba `(sitekey="6LcUC1Ur...", action="CREATE_BRAND_INVITATIONS", origin="https://www.canva.com")` và **hoàn toàn KHÔNG phụ thuộc vào cookie tài khoản Canva (`CAZ`, `__cuid`) hay phiên đăng nhập**!
+   - Một tab trình duyệt ẩn với profile tạm rỗng (unauthenticated) mở tại `https://www.canva.com/login` có thể đúc token `"I"` hợp lệ (`2361` ký tự, Score `0.9`, `< 150 ms`/token) dùng cho **bất kỳ tài khoản Canva nào** và **bất kỳ máy worker nào**.
+   - Do đó, hệ thống cung cấp **`tools/i_token_server.py`** (HTTP Microservice độc lập):
+     - **Trên 1 máy chủ / host duy nhất:** Chạy `python tools/i_token_server.py --host 0.0.0.0 --port 8787` (tự động mở ngầm 1 tab không cần đăng nhập trên `https://www.canva.com/login`, không cần thư mục `acc2_browser_profile`).
+     - **Trên mọi máy khác / worker / container:** Không cần cài trình duyệt hay Playwright. Chỉ cần đặt biến môi trường `CANVA_I_TOKEN_URL=http://<server-ip>:8787/mint-i` (hoặc truyền `--i-token-url`). Worker gọi `GET /mint-i` qua HTTP thuần để lấy `i_token`, đúc `B` + `F` bằng Python thuần và gửi `assess` $\to$ `create`.
 
 ### 4.2. Quy trình Thực thi Chuẩn trong `invite_lib.create_headless(brand, email, cookies, role="C")`
 
@@ -152,7 +156,8 @@ Qua đối chiếu thực nghiệm trên tài khoản thật (`acc2`, brand `BAG
     - Đúc F dùng chung: f_shared = mint_f_token(cid=cid, ts_ms=now_ms - 5, rng=Random(seed))
     - Đúc B2 (cho create): b2 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms - 2, warm=True, rng=Random(seed))
     - Đúc B1 (cho assess): b1 = mint_castle_token(cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True, rng=Random(seed))
-    - Lấy I token: use_i = i_token or mint_i_token_cdp()
+    - Lấy I token: use_i = acquire_i_token(i_token=i_token, i_token_url=i_token_url)
+      (ưu tiên gọi HTTP tới CANVA_I_TOKEN_URL / i_token_server.py -> máy worker không cần browser)
 
 8''. BƯỚC 1 — ASSESS (HTTP thuần — curl_cffi, impersonate="chrome"):
     - POST https://www.canva.com/_ajax/requestriskscoring/assess
@@ -201,14 +206,15 @@ Qua đối chiếu thực nghiệm trên tài khoản thật (`acc2`, brand `BAG
 
 ## 5. Hợp đồng thư viện & CLI (Cập nhật §5 của v8 & v9.1)
 
-| File / Hàm | Browser UI? | Mô tả | Trạng thái |
+| File / Hàm | Cần Browser trên máy Worker? | Mô tả | Trạng thái |
 |---|---|---|---|
 | `tools/castle_codec.py :: mint_castle_token()` | **Không** | Đúc token `"B"` (Castle.io ~2022 chars) thuần Python | ✅ Unit-tested (bit-exact round-trip) |
 | `tools/castle_codec.py :: mint_f_token()` | **Không** | Đúc token `"F"` (Canva Fingerprint ~8188 chars) thuần Python | ✅ Unit-tested (bit-exact round-trip) |
-| `tools/invite_lib.py :: mint_i_token_cdp()` | CDP ngầm (0 UI) | Lấy token `"I"` (`grecaptcha.enterprise.execute`) trong `<200ms`, tự bật ngầm trình duyệt nếu cần | ✅ Verified E2E |
-| `tools/invite_lib.py :: assess_headless()` | **Không UI** | Bước 1: `POST /_ajax/requestriskscoring/assess` lấy `assessId` (`A == "B"`) | ✅ Verified E2E |
-| `tools/invite_lib.py :: create_headless()` | **Không UI** | Bước 1 + Bước 2: Đồng bộ `(B1, B2, F_shared, I)` $\to$ `assess` $\to$ `invitations/create` (`A? == "A"`) | ✅ Verified E2E (`200 OK`) |
+| `tools/i_token_server.py` | Chạy trên 1 host chung (Unauthenticated) | HTTP Microservice (`GET /mint-i`) cấp token `"I"` dùng chung cho mọi account & mọi máy worker | ✅ Verified E2E |
+| `tools/invite_lib.py :: fetch_i_token_remote()` | **Không** | Lấy token `"I"` qua HTTP thuần từ `i_token_server.py` (`CANVA_I_TOKEN_URL`) | ✅ Verified E2E |
+| `tools/invite_lib.py :: assess_headless()` | **Không** (khi dùng `CANVA_I_TOKEN_URL`) | Bước 1: `POST /_ajax/requestriskscoring/assess` lấy `assessId` (`A == "B"`) | ✅ Verified E2E |
+| `tools/invite_lib.py :: create_headless()` | **Không** (khi dùng `CANVA_I_TOKEN_URL`) | Bước 1 + Bước 2: Đồng bộ `(B1, B2, F_shared, I)` $\to$ `assess` $\to$ `invitations/create` (`A? == "A"`) | ✅ Verified E2E (`200 OK`) |
 | `tools/invite_lib.py :: create()` | Có (CDP UI) | Đường fallback: mở dialog trong browser (intercept+abort) $\to$ POST HTTP | ✅ |
 | `tools/invite_lib.py :: pending / delete / update_role` | **Không** | Quản lý lời mời qua HTTP thuần | ✅ |
-| `tools/pure_http_invite.py` | **Không UI** | CLI mời trực tiếp từ file cookie / Cookie header, hỗ trợ UTF-8 stdout trên Windows | ✅ Verified E2E |
+| `tools/pure_http_invite.py` | **Không** (với `--i-token-url`) | CLI mời trực tiếp từ file cookie / Cookie header, hỗ trợ `--i-token-url` / `CANVA_I_TOKEN_URL` | ✅ Verified E2E |
 | `tools/mint_b.py` / `tools/mint_f.py` | **Không** | CLI đúc / giải mã / kiểm tra token `"B"` và `"F"` | ✅ |
