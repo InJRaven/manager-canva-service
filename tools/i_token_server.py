@@ -136,15 +136,18 @@ def main() -> None:
     _CDP_PORT = args.cdp_port
     _API_KEY = args.api_key
 
-    print(f"[i_token_server] Warming up unauthenticated Canva reCAPTCHA session on CDP port {_CDP_PORT}...")
-    tok = L.mint_i_token_cdp(port=_CDP_PORT, auto_launch=True)
-    if tok:
-        print(f"[i_token_server] Warmup OK! Sample I-token length: {len(tok)} chars.")
-    else:
-        print("[i_token_server] WARNING: Initial warmup failed; will retry on request.")
-
     server = HTTPServer((args.host, args.port), ITokenHandler)
     print(f"[i_token_server] Listening on http://{args.host}:{args.port}/mint-i")
+
+    def _warmup() -> None:
+        print(f"[i_token_server] Warming up unauthenticated Canva reCAPTCHA session on CDP port {_CDP_PORT}...")
+        tok = L.mint_i_token_cdp(port=_CDP_PORT, auto_launch=True)
+        if tok:
+            print(f"[i_token_server] Warmup OK! Sample I-token length: {len(tok)} chars.")
+        else:
+            print("[i_token_server] WARNING: Initial warmup failed; will retry on request.")
+
+    threading.Thread(target=_warmup, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

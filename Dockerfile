@@ -82,4 +82,4 @@ ENV CHROME_BIN=/usr/bin/chromium
 
 EXPOSE 8787
 
-CMD ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1920x1080x24", "python", "tools/i_token_server.py", "--host", "0.0.0.0", "--port", "8787"]
+CMD ["sh", "-c", "Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & export DISPLAY=:99 && exec python tools/i_token_server.py --host 0.0.0.0 --port 8787"]

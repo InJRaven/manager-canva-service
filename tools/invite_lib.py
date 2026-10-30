@@ -313,6 +313,7 @@ def mint_i_token_cdp(
             cmd = [
                 exe,
                 f"--remote-debugging-port={port}",
+                "--remote-allow-origins=*",
                 f"--user-data-dir={prof}",
                 "--no-first-run",
                 "--no-default-browser-check",

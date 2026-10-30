@@ -1142,6 +1142,7 @@ def create_admin_app() -> FastAPI:
     admin = FastAPI(title="vhps-canva-admin-ui")
 
     @admin.get("/", response_class=HTMLResponse)
+    @admin.get("/admin", response_class=HTMLResponse)
     async def admin_home() -> HTMLResponse:
         return HTMLResponse(_ADMIN_HTML)
 
@@ -1681,3 +1682,4 @@ def create_admin_app() -> FastAPI:
 
 
 admin_app = create_admin_app()
+app = admin_app

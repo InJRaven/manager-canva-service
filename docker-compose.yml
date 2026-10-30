@@ -4,6 +4,7 @@ services:
   #    Runs Chromium inside an in-RAM Xvfb virtual display on https://www.canva.com/login
   # ---------------------------------------------------------------------------
   itoken-server:
+    init: true
     build:
       context: .
       target: itoken
