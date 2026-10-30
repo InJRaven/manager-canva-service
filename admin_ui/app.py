@@ -1782,81 +1782,11 @@ _ADMIN_HTML = """<!DOCTYPE html>
                 </div>
               )}
 
-              {/* VIEW 6: API (TÍCH HỢP DEV) */}
+              {/* VIEW 6: API (TÍCH HỢP CHO BACKEND KHÁC) */}
               {view === 'api' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                  <div style={{
-                    background: 'var(--bg-card)',
-                    borderRadius: 'var(--radius-lg)',
-                    padding: 20,
-                    boxShadow: 'var(--shadow-card)',
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-                    gap: 16
-                  }}>
-                    <div>
-                      <div style={{ fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 }}>API BASE URL</div>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', fontFamily: 'JetBrains Mono', marginTop: 4 }}>
-                        {window.location.origin.replace(':8081', ':8080')}/v1
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 }}>SECRET KEY (HEADER X-API-Key)</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                        <span style={{ fontSize: 12, fontFamily: 'JetBrains Mono', color: '#818cf8' }}>
-                          {configSummary ? configSummary.secret_key.slice(0, 24) : '6cd0cfb00a79...'}...
-                        </span>
-                        <button
-                          onClick={() => {
-                            if (configSummary) navigator.clipboard.writeText(configSummary.secret_key);
-                            addToast('Đã copy API Key!', 'success');
-                          }}
-                          style={{ background: 'var(--bg-card-subtle)', border: '1px solid var(--color-border)', color: 'var(--text-muted)', padding: '3px 8px', borderRadius: 'var(--radius-sm)', cursor: 'pointer' }}
-                        >
-                          <Icon name="copy" size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20, boxShadow: 'var(--shadow-card)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                      <h3 style={{ fontSize: 14, fontWeight: 700, color: '#fff', margin: 0 }}>Mẫu Tích Hợp Cho Website Bán Hàng</h3>
-                      <a href="/docs" target="_blank" rel="noreferrer" style={{ fontSize: 12, color: 'var(--color-primary)', fontWeight: 600 }}>
-                        Mở Swagger UI Docs →
-                      </a>
-                    </div>
-
-                    <pre style={{
-                      background: '#050811',
-                      border: '1px solid var(--color-border)',
-                      borderRadius: 'var(--radius-sm)',
-                      padding: 14,
-                      color: '#38bdf8',
-                      fontSize: 12,
-                      overflowX: 'auto',
-                      lineHeight: 1.6
-                    }}>
-{`# 1. Gửi Lời Mời Canva Cho Khách:
-curl -X POST "${window.location.origin.replace(':8081', ':8080')}/v1/invites" \\
-  -H "X-API-Key: ${configSummary ? configSummary.secret_key : 'YOUR_KEY'}" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "order_code": "DH_1001",
-    "email": "khachhang@gmail.com",
-    "pool": "canva_default"
-  }'
-
-# 2. Kiểm Tra Tồn Kho Ghế:
-curl -X GET "${window.location.origin.replace(':8081', ':8080')}/v1/stock/canva_default" \\
-  -H "X-API-Key: ${configSummary ? configSummary.secret_key : 'YOUR_KEY'}"`}
-                    </pre>
-                  </div>
-                </div>
+                <ApiExportPortal configSummary={configSummary} addToast={addToast} />
               )}
-
-            </main>
+</main>
           </div>
 
           {/* ROSTER MODAL */}
@@ -1972,7 +1902,864 @@ curl -X GET "${window.location.origin.replace(':8081', ':8080')}/v1/stock/canva_
       );
     }
 
-    const container = document.getElementById('root');
+    
+    // ==========================================
+    // CỔNG XUẤT API CHO BACKEND KHÁC (API EXPORT & DEVELOPER PORTAL)
+    // ==========================================
+    function ApiExportPortal({ configSummary, addToast }) {
+      const [subTab, setSubTab] = useState('endpoints'); // 'endpoints' | 'code' | 'tester' | 'events'
+      const [codeLang, setCodeLang] = useState('node'); // 'node' | 'python' | 'php' | 'curl'
+
+      const secret = configSummary ? configSummary.secret_key : '6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72';
+      const baseUrl = window.location.origin.replace(':8081', ':8080') + '/v1';
+      const openApiUrl = window.location.origin.replace(':8081', ':8080') + '/openapi.json';
+      const swaggerUrl = window.location.origin.replace(':8081', ':8080') + '/docs';
+
+      // Tester State
+      const [testMethod, setTestMethod] = useState('GET');
+      const [testPath, setTestPath] = useState('/v1/stock?pool=canva_default');
+      const [testBody, setTestBody] = useState('{\n  "order_code": "DH_TEST_99",\n  "email": "khachhang@gmail.com",\n  "pool": "canva_default",\n  "attempt": 1\n}');
+      const [testLoading, setTestLoading] = useState(false);
+      const [testResult, setTestResult] = useState(null);
+
+      const copyText = (txt, label = 'Đã sao chép!') => {
+        navigator.clipboard.writeText(txt);
+        addToast(label, 'success');
+      };
+
+      const handleRunTest = async () => {
+        setTestLoading(true);
+        setTestResult(null);
+        const startTime = Date.now();
+        try {
+          let parsedBody = null;
+          if (testMethod === 'POST' && testBody.trim()) {
+            try {
+              parsedBody = JSON.parse(testBody);
+            } catch (err) {
+              addToast('Lỗi cú pháp JSON Body!', 'error');
+              setTestLoading(false);
+              return;
+            }
+          }
+
+          const res = await fetch('/admin/api/proxy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: testMethod,
+              path: testPath.trim(),
+              headers: {
+                'X-API-Key': secret,
+                'Content-Type': 'application/json'
+              },
+              body: parsedBody
+            })
+          }).then(r => r.json());
+
+          const duration = Date.now() - startTime;
+          setTestResult({
+            statusCode: res.status_code,
+            duration,
+            data: res.data
+          });
+        } catch (err) {
+          setTestResult({
+            statusCode: 500,
+            duration: Date.now() - startTime,
+            data: { error: err.message }
+          });
+        } finally {
+          setTestLoading(false);
+        }
+      };
+
+      const handleSelectEndpoint = (m, p, defaultBody = '') => {
+        setTestMethod(m);
+        setTestPath(p);
+        if (defaultBody) setTestBody(defaultBody);
+        setTestResult(null);
+      };
+
+      // Code Snippets for Backends
+      const codeSnippets = {
+        node: `// ========================================================
+// Node.js / TypeScript (NestJS, Express, Axios)
+// Cài đặt: npm install axios
+// ========================================================
+import axios from 'axios';
+
+const canvaClient = axios.create({
+  baseURL: '${baseUrl}',
+  headers: {
+    'X-API-Key': '${secret}',
+    'Content-Type': 'application/json'
+  },
+  timeout: 10000
+});
+
+// 1. Kiểm tra số lượng ghế trống còn lại
+export async function checkCanvaStock(pool = 'canva_default') {
+  const { data } = await canvaClient.get('/stock', { params: { pool } });
+  console.log('Ghế trống:', data.available);
+  return data.available; // Số ghế khả dụng để bán
+}
+
+// 2. Tiếp nhận đơn hàng & Bắn lời mời Canva cho khách
+export async function createCanvaInvite(orderCode, customerEmail) {
+  try {
+    const { data } = await canvaClient.post('/invites', {
+      order_code: orderCode,        // Mã đơn hàng của bạn (VD: DH_1001)
+      email: customerEmail.trim(),  // Email tài khoản Canva của khách
+      pool: 'canva_default',
+      attempt: 1
+    });
+    console.log('Trạng thái đơn:', data.status); // 'queued'
+    return data;
+  } catch (error) {
+    if (error.response?.status === 409) {
+      console.warn('Xung đột đơn / Khách đã có trong team:', error.response.data.detail);
+    }
+    throw error;
+  }
+}
+
+// 3. Tra cứu tiến độ đơn hàng
+export async function getInviteStatus(orderCode) {
+  const { data } = await canvaClient.get(\`/invites/\${orderCode}\`);
+  console.log('Tiến độ:', data.status); // 'queued' | 'invited' | 'joined' | 'failed'
+  return data;
+}`,
+
+        python: `# ========================================================
+# Python 3 (Backend FastAPI, Django, Telegram Bot)
+# Cài đặt: pip install httpx
+# ========================================================
+import httpx
+
+class CanvaServiceAPI:
+    def __init__(self, base_url="${baseUrl}", api_key="${secret}"):
+        self.client = httpx.Client(
+            base_url=base_url,
+            headers={"X-API-Key": api_key, "Content-Type": "application/json"},
+            timeout=10.0
+        )
+
+    def get_stock(self, pool="canva_default") -> int:
+        # Kiểm tra số ghế trống khả dụng trước khi bán
+        res = self.client.get("/stock", params={"pool": pool})
+        res.raise_for_status()
+        return res.json()["available"]
+
+    def create_invite(self, order_code: str, email: str, pool="canva_default") -> dict:
+        # Tạo đơn và gửi thư mời Canva cho khách (Idempotent)
+        payload = {
+            "order_code": order_code,
+            "email": email.strip().lower(),
+            "pool": pool,
+            "attempt": 1
+        }
+        res = self.client.post("/invites", json=payload)
+        res.raise_for_status()
+        return res.json()
+
+    def get_invite_detail(self, order_code: str) -> dict:
+        # Kiểm tra trạng thái đơn: queued, invited, joined
+        res = self.client.get(f"/invites/{order_code}")
+        res.raise_for_status()
+        return res.json()
+
+# Sử dụng:
+# api = CanvaServiceAPI()
+# print("Tồn kho:", api.get_stock())
+# api.create_invite("DH_9999", "khach@gmail.com")`,
+
+        php: `<?php
+// ========================================================
+// PHP / Laravel (Web bán hàng, WooCommerce, Laravel)
+// Sử dụng Http Client của Laravel hoặc cURL thuần
+// ========================================================
+
+use Illuminate\\Support\\Facades\\Http;
+
+class CanvaService {
+    protected $baseUrl = '${baseUrl}';
+    protected $apiKey = '${secret}';
+
+    // 1. Kiểm tra kho ghế
+    public function getStock($pool = 'canva_default') {
+        $response = Http::withHeaders([
+            'X-API-Key' => $this->apiKey
+        ])->get("{$this->baseUrl}/stock", ['pool' => $pool]);
+
+        return $response->json()['available'] ?? 0;
+    }
+
+    // 2. Tạo đơn và mời khách
+    public function inviteCustomer($orderCode, $customerEmail) {
+        $response = Http::withHeaders([
+            'X-API-Key' => $this->apiKey,
+            'Content-Type' => 'application/json'
+        ])->post("{$this->baseUrl}/invites", [
+            'order_code' => $orderCode,
+            'email' => strtolower(trim($customerEmail)),
+            'pool' => 'canva_default',
+            'attempt' => 1
+        ]);
+
+        return $response->json();
+    }
+}`,
+
+        curl: `# ========================================================
+# cURL CLI (Thử nghiệm Terminal hoặc Shell Script)
+# ========================================================
+
+# 1. Kiểm tra số lượng ghế trống
+curl -X GET "${baseUrl}/stock?pool=canva_default" \\
+  -H "X-API-Key: ${secret}"
+
+# 2. Tiếp nhận đơn hàng & Gửi lời mời Canva cho khách
+curl -X POST "${baseUrl}/invites" \\
+  -H "X-API-Key: ${secret}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "order_code": "DH_20261030_1001",
+    "email": "khachhang@gmail.com",
+    "pool": "canva_default",
+    "attempt": 1
+  }'
+
+# 3. Tra cứu trạng thái đơn hàng (đã vào team chưa)
+curl -X GET "${baseUrl}/invites/DH_20261030_1001" \\
+  -H "X-API-Key: ${secret}"
+
+# 4. Lấy danh sách các Team Canva đang chạy
+curl -X GET "${baseUrl}/teams" \\
+  -H "X-API-Key: ${secret}"
+
+# 5. Hủy đơn hàng và giải phóng ghế
+curl -X POST "${baseUrl}/invites/DH_20261030_1001/cancel" \\
+  -H "X-API-Key: ${secret}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"reason": "Khách hủy đơn"}'`
+      };
+
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {/* HEADER EXPORT BANNER */}
+          <div style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 22,
+            boxShadow: 'var(--shadow-card)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16
+          }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <h2 style={{ fontSize: 18, fontWeight: 800, color: '#fff', margin: 0 }}>
+                    Cổng Xuất API Cho Backend Khác (API Export Hub)
+                  </h2>
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 8, background: 'var(--color-primary-light)', color: '#818cf8', border: '1px solid rgba(99, 102, 241, 0.3)' }}>
+                    OpenAPI 3.0 Ready
+                  </span>
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '4px 0 0' }}>
+                  Cung cấp đầy đủ thông số kết nối, tài liệu kỹ thuật, Postman Collection và mã nguồn SDK để các Backend bên ngoài (Web bán hàng, Bot Telegram, CRM) tích hợp tự động.
+                </p>
+              </div>
+
+              {/* ACTION EXPORT BUTTONS */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <a
+                  href={openApiUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  download="canva-service-openapi.json"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: 'var(--color-primary-light)',
+                    color: '#818cf8',
+                    border: '1px solid rgba(99, 102, 241, 0.35)',
+                    padding: '8px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    textDecoration: 'none'
+                  }}
+                >
+                  <Icon name="download" size={14} />
+                  <span>Tải OpenAPI JSON (Postman Import)</span>
+                </a>
+
+                <a
+                  href={swaggerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: 'var(--bg-card-subtle)',
+                    color: 'var(--text-main)',
+                    border: '1px solid var(--color-border)',
+                    padding: '8px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    textDecoration: 'none'
+                  }}
+                >
+                  <Icon name="external" size={14} />
+                  <span>Mở Swagger UI Interactive</span>
+                </a>
+              </div>
+            </div>
+
+            {/* CREDENTIALS GRID */}
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gap: 14,
+              paddingTop: 16,
+              borderTop: '1px solid var(--color-border)'
+            }}>
+              <div style={{ background: 'var(--bg-card-subtle)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: '12px 14px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase' }}>API BASE URL (PORT 8080)</span>
+                  <button onClick={() => copyText(baseUrl, 'Đã sao chép Base URL!')} style={{ background: 'none', border: 'none', color: '#818cf8', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Icon name="copy" size={12} /> Sao chép
+                  </button>
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, fontFamily: 'JetBrains Mono', color: '#fff' }}>
+                  {baseUrl}
+                </div>
+              </div>
+
+              <div style={{ background: 'var(--bg-card-subtle)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: '12px 14px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase' }}>AUTHENTICATION SECRET KEY</span>
+                  <button onClick={() => copyText(secret, 'Đã sao chép Secret Key!')} style={{ background: 'none', border: 'none', color: '#818cf8', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Icon name="copy" size={12} /> Sao chép Key
+                  </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: 12, fontFamily: 'JetBrains Mono', color: 'var(--color-success)' }}>
+                    {secret.slice(0, 18)}...{secret.slice(-10)}
+                  </span>
+                  <button
+                    onClick={() => copyText(`X-API-Key: ${secret}`, 'Đã sao chép Header!')}
+                    style={{ background: 'var(--bg-card)', border: '1px solid var(--color-border)', color: 'var(--text-muted)', padding: '2px 8px', borderRadius: 4, fontSize: 11, cursor: 'pointer' }}
+                  >
+                    Copy Header
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* SUB TABS NAVIGATION */}
+          <div style={{ display: 'flex', background: 'var(--bg-card)', borderRadius: 'var(--radius-md)', padding: 4, border: '1px solid var(--color-border)', width: 'fit-content' }}>
+            {[
+              { id: 'endpoints', label: '1. Danh Sách Endpoint (API Reference)', icon: 'terminal' },
+              { id: 'code', label: '2. Mẫu Code SDK Đa Ngôn Ngữ', icon: 'flash' },
+              { id: 'tester', label: '3. Trình Thử Nghiệm API Trực Tiếp (Live Tester)', icon: 'send' },
+              { id: 'events', label: '4. Cơ Chế Đồng Bộ Sự Kiện (Webhook / Outbox)', icon: 'inbox' }
+            ].map(t => {
+              const active = subTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setSubTab(t.id)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '8px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: 'none',
+                    background: active ? 'var(--color-primary)' : 'transparent',
+                    color: active ? '#fff' : 'var(--text-muted)',
+                    fontSize: 12,
+                    fontWeight: active ? 700 : 500,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Icon name={t.icon} size={14} color={active ? '#fff' : 'currentColor'} />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* TAB 1: ENDPOINTS REFERENCE */}
+          {subTab === 'endpoints' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {[
+                {
+                  method: 'GET',
+                  path: '/v1/stock?pool=canva_default',
+                  title: 'Kiểm Tra Số Lượng Ghế Trống (Check Stock)',
+                  desc: 'Website bán hàng gọi trước khi thanh toán để biết hệ thống còn ghế Canva để bán hay không.',
+                  headers: ['X-API-Key: <SECRET_KEY>'],
+                  query: [{ name: 'pool', type: 'string', desc: 'Pool phân bổ (mặc định: canva_default)' }],
+                  response: '{\n  "available": 16,\n  "inventory_revision": 11,\n  "as_of": "2026-10-30T07:19:51.932557Z"\n}'
+                },
+                {
+                  method: 'POST',
+                  path: '/v1/invites',
+                  title: 'Tiếp Nhận Đơn Hàng & Gửi Lời Mời Canva Cho Khách',
+                  desc: 'Tự động gán khách vào Team còn trống nhiều nhất và kích hoạt Worker gửi thư mời vào email khách. Đảm bảo tính Idempotent (không bị gửi trùng nếu retry).',
+                  headers: ['X-API-Key: <SECRET_KEY>', 'Content-Type: application/json'],
+                  body: '{\n  "order_code": "DH_20261030_001",\n  "email": "khachhang@gmail.com",\n  "pool": "canva_default",\n  "attempt": 1\n}',
+                  response: '{\n  "status": "queued",\n  "service_accepted_at": "2026-10-30T07:19:51.932557Z",\n  "accepted_revision": 11,\n  "wait_reason": null\n}'
+                },
+                {
+                  method: 'GET',
+                  path: '/v1/invites/{order_code}',
+                  title: 'Tra Cứu Tiến Độ & Trạng Thái Đơn Hàng',
+                  desc: 'Kiểm tra trạng thái đơn: queued (đang chờ), invited (đã gửi thư), joined (khách đã bấm vào team), failed (lỗi).',
+                  headers: ['X-API-Key: <SECRET_KEY>'],
+                  params: [{ name: 'order_code', type: 'string', desc: 'Mã đơn hàng cần tra cứu' }],
+                  response: '{\n  "order_code": "DH_20261030_001",\n  "status": "joined",\n  "email": "khachhang@gmail.com",\n  "attempt": 1,\n  "invite_round": 1,\n  "reservation": {\n    "hold_state": "active",\n    "team_ref": "1"\n  }\n}'
+                },
+                {
+                  method: 'GET',
+                  path: '/v1/teams',
+                  title: 'Lấy Danh Sách Các Team Canva Đang Hoạt Động',
+                  desc: 'Trả về tất cả các Team, Brand ID, tổng sức chứa và số ghế còn trống từng team.',
+                  headers: ['X-API-Key: <SECRET_KEY>'],
+                  response: '{\n  "teams": [\n    {\n      "id": 1,\n      "external_team_id": "BAHYANr--xI",\n      "team_name": "Đội của Mark",\n      "pool": "canva_default",\n      "capacity": 50,\n      "members_count": 34,\n      "free_seats": 16\n    }\n  ]\n}'
+                },
+                {
+                  method: 'POST',
+                  path: '/v1/invites/{order_code}/cancel',
+                  title: 'Hủy Đơn Hàng & Giải Phóng Ghế Canva',
+                  desc: 'Dùng khi khách hủy mua hoặc hoàn tiền. Ghế đang giữ sẽ được hoàn lại kho ngay lập tức.',
+                  headers: ['X-API-Key: <SECRET_KEY>', 'Content-Type: application/json'],
+                  body: '{\n  "reason": "Khách hủy đơn hoặc hoàn tiền"\n}',
+                  response: '{\n  "status": "cancelled",\n  "order_code": "DH_20261030_001"\n}'
+                },
+                {
+                  method: 'POST',
+                  path: '/v1/invites/{order_code}/reinvite',
+                  title: 'Gửi Lại Thư Mời Canva (Reinvite)',
+                  desc: 'Bắn lại thư mời nếu khách bị thất lạc email hoặc link mời hết hạn.',
+                  headers: ['X-API-Key: <SECRET_KEY>', 'Content-Type: application/json'],
+                  body: '{\n  "email": "khachhang@gmail.com",\n  "attempt": 2\n}',
+                  response: '{\n  "status": "queued",\n  "order_code": "DH_20261030_001"\n}'
+                }
+              ].map((ep, idx) => (
+                <div key={idx} style={{
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-lg)',
+                  padding: 18,
+                  boxShadow: 'var(--shadow-card)'
+                }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{
+                        fontSize: 11,
+                        fontWeight: 800,
+                        padding: '3px 8px',
+                        borderRadius: 6,
+                        background: ep.method === 'GET' ? 'var(--color-primary-light)' : 'var(--color-success-light)',
+                        color: ep.method === 'GET' ? '#818cf8' : 'var(--color-success)',
+                        fontFamily: 'JetBrains Mono'
+                      }}>
+                        {ep.method}
+                      </span>
+                      <span style={{ fontSize: 14, fontWeight: 700, fontFamily: 'JetBrains Mono', color: '#fff' }}>
+                        {ep.path}
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        setSubTab('tester');
+                        handleSelectEndpoint(ep.method, ep.path.replace('{order_code}', 'DH_TEST_01'), ep.body || '');
+                      }}
+                      style={{
+                        background: 'var(--bg-card-subtle)',
+                        border: '1px solid var(--color-border)',
+                        color: 'var(--text-muted)',
+                        padding: '4px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Thử nghiệm (Test) →
+                    </button>
+                  </div>
+
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-main)', marginBottom: 4 }}>
+                    {ep.title}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
+                    {ep.desc}
+                  </div>
+
+                  {/* Body & Response Preview */}
+                  <div style={{ display: 'grid', gridTemplateColumns: ep.body ? '1fr 1fr' : '1fr', gap: 12 }}>
+                    {ep.body && (
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-dim)', marginBottom: 4 }}>REQUEST JSON BODY:</div>
+                        <pre style={{ background: '#050811', border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, fontSize: 11, color: '#38bdf8', overflowX: 'auto', margin: 0 }}>
+                          {ep.body}
+                        </pre>
+                      </div>
+                    )}
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-dim)', marginBottom: 4 }}>RESPONSE JSON (200 OK):</div>
+                      <pre style={{ background: '#050811', border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, fontSize: 11, color: 'var(--color-success)', overflowX: 'auto', margin: 0 }}>
+                        {ep.response}
+                      </pre>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* TAB 2: CODE SNIPPETS (SDK) */}
+          {subTab === 'code' && (
+            <div style={{
+              background: 'var(--bg-card)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-lg)',
+              padding: 20,
+              boxShadow: 'var(--shadow-card)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 6, background: 'var(--bg-card-subtle)', padding: 4, borderRadius: 8, border: '1px solid var(--color-border)' }}>
+                  {[
+                    { id: 'node', label: 'Node.js / TypeScript' },
+                    { id: 'python', label: 'Python 3' },
+                    { id: 'php', label: 'PHP / Laravel' },
+                    { id: 'curl', label: 'cURL Shell' }
+                  ].map(l => (
+                    <button
+                      key={l.id}
+                      onClick={() => setCodeLang(l.id)}
+                      style={{
+                        background: codeLang === l.id ? 'var(--color-primary)' : 'transparent',
+                        border: 'none',
+                        color: codeLang === l.id ? '#fff' : 'var(--text-muted)',
+                        padding: '6px 12px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  onClick={() => copyText(codeSnippets[codeLang], 'Đã sao chép mã nguồn!')}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: 'var(--color-primary-light)',
+                    color: '#818cf8',
+                    border: '1px solid rgba(99, 102, 241, 0.3)',
+                    padding: '6px 12px',
+                    borderRadius: 6,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Icon name="copy" size={14} />
+                  <span>Sao chép Code</span>
+                </button>
+              </div>
+
+              <pre style={{
+                background: '#04070d',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-md)',
+                padding: 18,
+                color: '#e2e8f0',
+                fontSize: 12,
+                fontFamily: 'JetBrains Mono',
+                lineHeight: 1.6,
+                overflowX: 'auto',
+                margin: 0
+              }}>
+                {codeSnippets[codeLang]}
+              </pre>
+            </div>
+          )}
+
+          {/* TAB 3: LIVE API TESTER */}
+          {subTab === 'tester' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
+              {/* Request Builder */}
+              <div style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-lg)',
+                padding: 20,
+                boxShadow: 'var(--shadow-card)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14
+              }}>
+                <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0 }}>
+                  Trình Thử Nghiệm API Trực Tiếp (Live API Sandbox)
+                </h3>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0 }}>
+                  Thử nghiệm gửi request thật tới máy chủ API (:8080) và nhận kết quả JSON trực tiếp.
+                </p>
+
+                {/* Preset Picker */}
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                    Chọn nhanh mẫu Endpoint để test:
+                  </label>
+                  <select
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === 'stock') handleSelectEndpoint('GET', '/v1/stock?pool=canva_default');
+                      if (v === 'teams') handleSelectEndpoint('GET', '/v1/teams');
+                      if (v === 'healthz') handleSelectEndpoint('GET', '/v1/healthz');
+                      if (v === 'invite_post') handleSelectEndpoint('POST', '/v1/invites', '{\n  "order_code": "' + generateOrderCode() + '",\n  "email": "test@gmail.com",\n  "pool": "canva_default",\n  "attempt": 1\n}');
+                      if (v === 'invite_get') handleSelectEndpoint('GET', '/v1/invites/DH_TEST_01');
+                    }}
+                    style={{
+                      width: '100%',
+                      background: 'var(--bg-card-subtle)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '8px 12px',
+                      color: '#fff',
+                      fontSize: 12,
+                      outline: 'none'
+                    }}
+                  >
+                    <option value="stock">GET /v1/stock?pool=canva_default (Kiểm tra kho)</option>
+                    <option value="teams">GET /v1/teams (Danh sách các team)</option>
+                    <option value="healthz">GET /v1/healthz (Trạng thái dịch vụ)</option>
+                    <option value="invite_post">POST /v1/invites (Tạo đơn & Mời khách)</option>
+                    <option value="invite_get">GET /v1/invites/DH_TEST_01 (Tra cứu đơn)</option>
+                  </select>
+                </div>
+
+                {/* Method & Path */}
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <select
+                    value={testMethod}
+                    onChange={(e) => setTestMethod(e.target.value)}
+                    style={{
+                      width: 100,
+                      background: 'var(--bg-card-subtle)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '8px',
+                      color: testMethod === 'GET' ? '#818cf8' : 'var(--color-success)',
+                      fontWeight: 800,
+                      fontFamily: 'JetBrains Mono',
+                      fontSize: 12,
+                      outline: 'none'
+                    }}
+                  >
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                  </select>
+
+                  <input
+                    type="text"
+                    value={testPath}
+                    onChange={(e) => setTestPath(e.target.value)}
+                    style={{
+                      flex: 1,
+                      background: 'var(--bg-card-subtle)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '8px 12px',
+                      color: '#fff',
+                      fontFamily: 'JetBrains Mono',
+                      fontSize: 12,
+                      outline: 'none'
+                    }}
+                  />
+                </div>
+
+                {/* Headers Info */}
+                <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono' }}>
+                  Headers tự động đính kèm: <code>X-API-Key: {secret.slice(0, 10)}...</code>
+                </div>
+
+                {/* Body (if POST) */}
+                {testMethod === 'POST' && (
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                      Request JSON Body:
+                    </label>
+                    <textarea
+                      rows="6"
+                      value={testBody}
+                      onChange={(e) => setTestBody(e.target.value)}
+                      style={{
+                        width: '100%',
+                        background: 'var(--bg-card-subtle)',
+                        border: '1px solid var(--color-border)',
+                        borderRadius: 'var(--radius-sm)',
+                        padding: '10px 12px',
+                        color: '#38bdf8',
+                        fontSize: 12,
+                        fontFamily: 'JetBrains Mono',
+                        outline: 'none'
+                      }}
+                    />
+                  </div>
+                )}
+
+                <button
+                  onClick={handleRunTest}
+                  disabled={testLoading}
+                  style={{
+                    background: 'var(--color-primary)',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '10px',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: testLoading ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    marginTop: 4
+                  }}
+                >
+                  <Icon name="send" size={15} />
+                  <span>{testLoading ? 'Đang gửi request...' : 'Gửi Request Thử Nghiệm'}</span>
+                </button>
+              </div>
+
+              {/* Response Inspector */}
+              <div style={{
+                background: '#04070d',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-lg)',
+                padding: 20,
+                display: 'flex',
+                flexDirection: 'column',
+                height: 480
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, paddingBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase' }}>
+                    KẾT QUẢ PHẢN HỒI (RESPONSE)
+                  </span>
+                  {testResult && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{testResult.duration}ms</span>
+                      <span style={{
+                        fontSize: 11,
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: 6,
+                        background: testResult.statusCode === 200 ? 'var(--color-success-light)' : 'var(--color-danger-light)',
+                        color: testResult.statusCode === 200 ? 'var(--color-success)' : 'var(--color-danger)',
+                        fontFamily: 'JetBrains Mono'
+                      }}>
+                        HTTP {testResult.statusCode}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ flex: 1, overflowY: 'auto' }}>
+                  {!testResult ? (
+                    <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)', fontSize: 12 }}>
+                      Bấm nút "Gửi Request Thử Nghiệm" bên trái để xem kết quả phản hồi từ API service.
+                    </div>
+                  ) : (
+                    <pre style={{
+                      color: testResult.statusCode === 200 ? '#34d399' : '#f87171',
+                      fontSize: 12,
+                      fontFamily: 'JetBrains Mono',
+                      lineHeight: 1.5,
+                      margin: 0
+                    }}>
+                      {JSON.stringify(testResult.data, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: OUTBOX EVENT STREAM */}
+          {subTab === 'events' && (
+            <div style={{
+              background: 'var(--bg-card)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-lg)',
+              padding: 22,
+              boxShadow: 'var(--shadow-card)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16
+            }}>
+              <div>
+                <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0 }}>
+                  Đồng Bộ Dữ Liệu Thời Gian Thực Bằng Outbox Event Stream
+                </h3>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '4px 0 0' }}>
+                  Thay vì phải liên tục gọi API tra cứu từng đơn, Backend bên ngoài có thể gọi <code>GET /v1/events?after_id=0</code> định kỳ hoặc dùng Webhook để nhận các thay đổi trạng thái tự động.
+                </p>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+                {[
+                  { event: 'invite.accepted', title: 'Đơn được tiếp nhận', desc: 'Đơn hàng hợp lệ, hệ thống bắt đầu giữ ghế và xếp hàng gửi thư Canva.' },
+                  { event: 'hold.placed', title: 'Ghế được giữ thành công', desc: 'Đã tạm khóa 1 ghế trên Team Canva chỉ định cho đơn này.' },
+                  { event: 'invite.joined', title: 'Khách đã vào Team Canva', desc: 'Khách đã chấp nhận thư mời. Dùng sự kiện này để báo thành công cho khách qua Telegram/Zalo/SMS!' },
+                  { event: 'hold.released', title: 'Ghế được trả lại kho', desc: 'Đơn hàng bị hủy hoặc hoàn tiền, ghế trống được mở lại cho khách khác.' }
+                ].map((ev, i) => (
+                  <div key={i} style={{ background: 'var(--bg-card-subtle)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: 14 }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, fontFamily: 'JetBrains Mono', color: '#818cf8', marginBottom: 4 }}>
+                      {ev.event}
+                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 2 }}>{ev.title}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{ev.desc}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-dim)', marginBottom: 6 }}>VÍ DỤ ĐỒNG BỘ EVENT BẰNG CURL:</div>
+                <pre style={{ background: '#050811', border: '1px solid var(--color-border)', borderRadius: 6, padding: 14, color: '#38bdf8', fontSize: 12, overflowX: 'auto', margin: 0 }}>
+{`curl -X GET "${baseUrl}/events?after_id=0" \\
+  -H "X-API-Key: ${secret}"`}
+                </pre>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+const container = document.getElementById('root');
     const root = ReactDOM.createRoot(container);
     root.render(<EnterpriseAdminPortal />);
   </script>
@@ -2281,6 +3068,42 @@ def create_admin_app() -> FastAPI:
             "db_path": os.environ.get("CANVA_DB_PATH", "./data/canva.db"),
             "itoken_url": os.environ.get("CANVA_I_TOKEN_URL", "http://127.0.0.1:8787/mint-i"),
         }
+
+    @admin.post("/admin/api/proxy")
+    async def api_proxy(req: dict):
+        """Proxy test requests to Canva API on :8080."""
+        import httpx
+        method = req.get("method", "GET").upper()
+        path = req.get("path", "/v1/healthz")
+        body = req.get("body")
+        headers = req.get("headers", {})
+
+        target_base = os.environ.get("CANVA_API_INTERNAL_URL", "http://canva-api:8080")
+        target_url = f"{target_base}{path}"
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            try:
+                res = await client.request(
+                    method=method,
+                    url=target_url,
+                    headers=headers,
+                    json=body if (body and method in ("POST", "PUT", "PATCH")) else None
+                )
+            except Exception:
+                res = await client.request(
+                    method=method,
+                    url=f"http://127.0.0.1:8080{path}",
+                    headers=headers,
+                    json=body if (body and method in ("POST", "PUT", "PATCH")) else None
+                )
+            try:
+                res_json = res.json()
+            except Exception:
+                res_json = {"raw": res.text}
+            return {
+                "status_code": res.status_code,
+                "headers": dict(res.headers),
+                "data": res_json
+            }
 
     @admin.post("/admin/teams/{team_id}/scan")
     async def admin_scan_single_team(

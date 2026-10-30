@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import get_db, router as api_router
 from app.config import load_dotenv_if_present
@@ -14,6 +15,13 @@ load_dotenv_if_present()
 
 def create_app() -> FastAPI:
     app = FastAPI(title="vhps-canva-service")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.include_router(api_router, prefix="/v1")
 
     @app.get("/v1/healthz")
