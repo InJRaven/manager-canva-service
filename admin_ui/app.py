@@ -30,7 +30,7 @@ from app.db.connection import bump_inventory_revision, write_txn
 from app.schemas.events import EventType
 from app.service import outbox
 from app.service.stock import fulfill_hold, team_free_seats
-from sheets.cookie_parser import CookieValidationError
+from sheets.cookie_parser import CookieValidationError, parse_canva_cookies
 from sheets.sync import import_account_session
 
 load_dotenv_if_present()
@@ -206,6 +206,47 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
             m["first_seen_at"] = now_iso
             m["is_initial"] = init_flag
             m["order_code"] = oc
+
+    # 4. Auto-detect and populate account owner_email, owner_name, and label
+    acc_id = team_row["account_id"] if "account_id" in team_row.keys() else None
+    if acc_id:
+        acc_row = conn.execute("SELECT * FROM accounts WHERE id = ?", (acc_id,)).fetchone()
+        if acc_row:
+            cur_user_id = invite_lib._extract_canva_user_id(cookies)
+            detected_owner_email = None
+            detected_owner_name = None
+            for m in members_raw:
+                if cur_user_id and m.get("user_id") == cur_user_id and m.get("email"):
+                    detected_owner_email = m.get("email")
+                    detected_owner_name = m.get("display_name")
+                    break
+            if not detected_owner_email:
+                for m in members_raw:
+                    if m.get("role") in ("OWNER", "A") and m.get("email"):
+                        detected_owner_email = m.get("email")
+                        detected_owner_name = m.get("display_name")
+                        break
+            if not detected_owner_email:
+                for m in members_raw:
+                    if m.get("role") == "ADMIN" and m.get("email"):
+                        detected_owner_email = m.get("email")
+                        detected_owner_name = m.get("display_name")
+                        break
+
+            t_name = info.get("display_name")
+            new_label = t_name or (f"team_{brand}" if brand else None)
+            with write_txn(conn) as txn:
+                txn.execute(
+                    """
+                    UPDATE accounts
+                       SET owner_email = COALESCE(owner_email, ?),
+                           owner_name = COALESCE(owner_name, ?),
+                           label = CASE WHEN label LIKE 'team_%' OR label LIKE 'account_%' THEN COALESCE(?, label) ELSE label END,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (detected_owner_email, detected_owner_name or t_name, new_label, now_iso, acc_id),
+                )
 
     roster = {
         "members": members_raw,
@@ -660,34 +701,20 @@ _ADMIN_HTML = """<!DOCTYPE html>
       <!-- Form 1: Cookie Import -->
       <div class="card" style="margin-bottom:0;">
         <h3 style="margin:0 0 6px; font-size:16px;">1. Nạp Cookie Canva & Tự động nhận diện Team</h3>
-        <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
-          Tự động tách Brand ID từ cookie, tự quét Tổng số ghế tối đa (Capacity), Tên đội và toàn bộ danh sách Member hiện có.
+        <div style="font-size:12px; color:var(--muted); margin-bottom:12px; line-height:1.5;">
+          Chỉ cần nhập <strong>Mã Brand ID</strong> và dán <strong>Raw Cookie</strong>. Toàn bộ thông tin: Tên đội, Email chủ tài khoản, Tổng số ghế (Capacity), Danh sách thành viên sẽ được hệ thống tự động bóc tách từ Canva.
         </div>
         <form id="quickForm">
-          <div class="form-row">
-            <div>
-              <label>Label (Tên gợi nhớ tài khoản)</label>
-              <input type="text" name="label" value="mark_team" required />
-            </div>
-            <div>
-              <label>Mã Brand ID (Để trống sẽ tự lấy từ Cookie)</label>
-              <input type="text" name="external_team_id" placeholder="Tự động nhận diện (vd: BAHYANr--xI)" />
-            </div>
+          <div>
+            <label>Mã Brand ID (x-canva-brand)</label>
+            <input type="text" name="external_team_id" value="BAHYANr--xI" placeholder="vd: BAHYANr--xI (hoặc để trống để tự động quét từ Cookie)" />
           </div>
-          <div class="form-row">
-            <div>
-              <label>Email chủ Team (Owner Email)</label>
-              <input type="text" name="owner_email" value="SamluckiryMicchaqnl@hotmail.com" />
-            </div>
-            <div>
-              <label>Pool phân bổ</label>
-              <input type="text" name="pool" value="canva_default" />
-            </div>
+          <div style="margin-top:10px;">
+            <label>Raw Cookie (Dán nguyên chuỗi Cookie từ F12 Network vào đây)</label>
+            <textarea name="raw_cookie" rows="5" placeholder="CDI=...; __cuid=...; CAZ=...; CB=..." required></textarea>
           </div>
-          <label>Raw Cookie (Dán nguyên chuỗi Cookie từ F12 Network vào đây)</label>
-          <textarea name="raw_cookie" rows="4" placeholder="CDI=...; __cuid=...; CAZ=...; CB=..." required></textarea>
-          <div style="margin-top:12px;">
-            <button type="submit" class="btn">💾 Nạp Cookie & Quét Team Ngay</button>
+          <div style="margin-top:14px;">
+            <button type="submit" class="btn" style="width:100%; justify-content:center;">💾 Nạp Cookie & Quét Team Tự Động</button>
           </div>
         </form>
         <div id="quickAlert" class="alert"></div>
@@ -1189,19 +1216,55 @@ def create_admin_app() -> FastAPI:
 
     @admin.post("/admin/sessions/import-form")
     async def import_session_form_endpoint(
-        label: str = Form(...),
         raw_cookie: str = Form(...),
+        external_team_id: str | None = Form(default=None),
+        label: str | None = Form(default=None),
         owner_email: str | None = Form(default=None),
         owner_name: str | None = Form(default=None),
-        external_team_id: str | None = Form(default=None),
         pool: str = Form(default="canva_default"),
         conn: sqlite3.Connection = Depends(get_db),
     ) -> dict:
         """Form-based import so raw cookies containing `"` (like `g_state={...}`) never break JSON."""
         try:
+            parsed_cookies = parse_canva_cookies(raw_cookie)
+        except CookieValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        detected_brand = parsed_cookies.get("CB") or parsed_cookies.get("CBID")
+        if not detected_brand and parsed_cookies.get("CAU"):
+            try:
+                import base64
+                cau = parsed_cookies["CAU"]
+                padded = cau + "=" * (-len(cau) % 4)
+                obj = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+                if isinstance(obj, dict) and isinstance(obj.get("B"), str):
+                    detected_brand = obj["B"]
+            except Exception:
+                pass
+
+        typed_brand = (external_team_id or "").strip()
+        brand_id = typed_brand or detected_brand
+
+        # Auto-resolve label if not provided
+        final_label = (label or "").strip()
+        if not final_label:
+            if brand_id:
+                existing_team = conn.execute(
+                    "SELECT account_id FROM teams WHERE external_team_id = ?", (brand_id,)
+                ).fetchone()
+                if existing_team and existing_team["account_id"]:
+                    acc = conn.execute(
+                        "SELECT label FROM accounts WHERE id = ?", (existing_team["account_id"],)
+                    ).fetchone()
+                    if acc and acc["label"]:
+                        final_label = acc["label"]
+            if not final_label:
+                final_label = f"team_{brand_id}" if brand_id else f"account_{int(datetime.now(timezone.utc).timestamp())}"
+
+        try:
             res = import_account_session(
                 conn,
-                label=label,
+                label=final_label,
                 raw_cookie=raw_cookie,
                 owner_email=owner_email,
                 owner_name=owner_name,
@@ -1210,12 +1273,6 @@ def create_admin_app() -> FastAPI:
         except CookieValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        detected = res.get("detected_brand_id")
-        typed_brand = (external_team_id or "").strip()
-        if detected and (not typed_brand or detected.startswith(typed_brand)):
-            brand_id = detected
-        else:
-            brand_id = typed_brand or detected
         team_id = None
         rev = None
         now = _now()
@@ -1223,7 +1280,7 @@ def create_admin_app() -> FastAPI:
         with write_txn(conn) as txn:
             txn.execute(
                 "INSERT INTO audit (account_id, kind, detail) VALUES (?, 'session_import', ?)",
-                (res["account_id"], json.dumps({"label": label, "action": res["action"]})),
+                (res["account_id"], json.dumps({"label": final_label, "action": res["action"]})),
             )
             if brand_id:
                 cur = txn.execute(
@@ -1234,7 +1291,7 @@ def create_admin_app() -> FastAPI:
                     VALUES (?, ?, ?, ?, 1, 0, 'ok', ?, ?)
                     ON CONFLICT(external_team_id) WHERE external_team_id IS NOT NULL DO UPDATE SET
                         account_id = excluded.account_id,
-                        team_name = excluded.team_name,
+                        team_name = COALESCE(teams.team_name, excluded.team_name),
                         pool = excluded.pool,
                         sheet_enabled = 1,
                         health = 'ok',
@@ -1245,8 +1302,8 @@ def create_admin_app() -> FastAPI:
                     (
                         res["account_id"],
                         brand_id,
-                        owner_name or label,
-                        pool,
+                        owner_name or final_label,
+                        pool or "canva_default",
                         now,
                         now,
                     ),

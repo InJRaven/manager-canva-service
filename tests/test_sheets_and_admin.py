@@ -273,3 +273,40 @@ def test_admin_ui_ops_pause_and_manual_resolve(admin_client, conn):
     assert resolve_resp.status_code == 200
     assert resolve_resp.json()["status"] == "joined"
 
+
+
+def test_admin_ui_cookie_import_form_minimal(admin_client, conn):
+    # Test importing with only Brand ID and raw cookie (no label, no owner_email, no pool)
+    resp = admin_client.post(
+        "/admin/sessions/import-form",
+        data={
+            "external_team_id": "TEST_BRAND_99",
+            "raw_cookie": "CAZ=secret_caz_99; __cuid=cuid_99",
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["external_team_id"] == "TEST_BRAND_99"
+
+    # Verify team created with default pool
+    t = conn.execute("SELECT * FROM teams WHERE external_team_id = 'TEST_BRAND_99'").fetchone()
+    assert t is not None
+    assert t["pool"] == "canva_default"
+    assert t["team_name"] == "team_TEST_BRAND_99"
+
+    # Test importing with ONLY raw cookie containing CB (brand detected automatically)
+    resp2 = admin_client.post(
+        "/admin/sessions/import-form",
+        data={
+            "raw_cookie": "CAZ=secret_caz_100; __cuid=cuid_100; CB=DETECTED_BRAND_100",
+        },
+    )
+    assert resp2.status_code == 200
+    data2 = resp2.json()
+    assert data2["status"] == "ok"
+    assert data2["external_team_id"] == "DETECTED_BRAND_100"
+
+    t2 = conn.execute("SELECT * FROM teams WHERE external_team_id = 'DETECTED_BRAND_100'").fetchone()
+    assert t2 is not None
+    assert t2["pool"] == "canva_default"
