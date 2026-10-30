@@ -1907,8 +1907,11 @@ _ADMIN_HTML = """<!DOCTYPE html>
     // CỔNG XUẤT API CHO BACKEND KHÁC (API EXPORT & DEVELOPER PORTAL)
     // ==========================================
     function ApiExportPortal({ configSummary, addToast }) {
-      const [subTab, setSubTab] = useState('endpoints'); // 'endpoints' | 'code' | 'tester' | 'events'
-      const [codeLang, setCodeLang] = useState('node'); // 'node' | 'python' | 'php' | 'curl'
+      const [subTab, setSubTab] = useState('endpoints');
+      const [codeLang, setCodeLang] = useState('node');
+
+      const NL = String.fromCharCode(10);
+      const BS = String.fromCharCode(92);
 
       const secret = configSummary ? configSummary.secret_key : '6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72';
       const baseUrl = window.location.origin.replace(':8081', ':8080') + '/v1';
@@ -1916,9 +1919,16 @@ _ADMIN_HTML = """<!DOCTYPE html>
       const swaggerUrl = window.location.origin.replace(':8081', ':8080') + '/docs';
 
       // Tester State
+      const defaultPayload = JSON.stringify({
+        order_code: "DH_TEST_99",
+        email: "khachhang@gmail.com",
+        pool: "canva_default",
+        attempt: 1
+      }, null, 2);
+
       const [testMethod, setTestMethod] = useState('GET');
       const [testPath, setTestPath] = useState('/v1/stock?pool=canva_default');
-      const [testBody, setTestBody] = useState('{\n  "order_code": "DH_TEST_99",\n  "email": "khachhang@gmail.com",\n  "pool": "canva_default",\n  "attempt": 1\n}');
+      const [testBody, setTestBody] = useState(defaultPayload);
       const [testLoading, setTestLoading] = useState(false);
       const [testResult, setTestResult] = useState(null);
 
@@ -1974,176 +1984,221 @@ _ADMIN_HTML = """<!DOCTYPE html>
         }
       };
 
-      const handleSelectEndpoint = (m, p, defaultBody = '') => {
+      const handleSelectEndpoint = (m, p, defaultB = '') => {
         setTestMethod(m);
         setTestPath(p);
-        if (defaultBody) setTestBody(defaultBody);
+        if (defaultB) setTestBody(defaultB);
         setTestResult(null);
       };
 
       // Code Snippets for Backends
+      const snippetNode = [
+        "// ========================================================",
+        "// Node.js / TypeScript (NestJS, Express, Axios)",
+        "// Cài đặt: npm install axios",
+        "// ========================================================",
+        "import axios from 'axios';",
+        "",
+        "const canvaClient = axios.create({",
+        "  baseURL: '" + baseUrl + "',",
+        "  headers: {",
+        "    'X-API-Key': '" + secret + "',",
+        "    'Content-Type': 'application/json',",
+        "  },",
+        "  timeout: 10000",
+        "});",
+        "",
+        "// 1. Kiểm tra số lượng ghế trống còn lại",
+        "export async function checkCanvaStock(pool = 'canva_default') {",
+        "  const { data } = await canvaClient.get('/stock', { params: { pool } });",
+        "  console.log('Ghế trống:', data.available);",
+        "  return data.available; // Số ghế khả dụng để bán",
+        "}",
+        "",
+        "// 2. Tiếp nhận đơn hàng & Bắn lời mời Canva cho khách",
+        "export async function createCanvaInvite(orderCode, customerEmail) {",
+        "  try {",
+        "    const { data } = await canvaClient.post('/invites', {",
+        "      order_code: orderCode,        // Mã đơn hàng (VD: DH_1001)",
+        "      email: customerEmail.trim(),  // Email tài khoản Canva",
+        "      pool: 'canva_default',",
+        "      attempt: 1",
+        "    });",
+        "    console.log('Trạng thái đơn:', data.status); // 'queued'",
+        "    return data;",
+        "  } catch (error) {",
+        "    if (error.response?.status === 409) {",
+        "      console.warn('Xung đột đơn / Khách đã có trong team:', error.response.data.detail);",
+        "    }",
+        "    throw error;",
+        "  }",
+        "}",
+        "",
+        "// 3. Tra cứu tiến độ đơn hàng",
+        "export async function getInviteStatus(orderCode) {",
+        "  const { data } = await canvaClient.get('/invites/' + orderCode);",
+        "  console.log('Tiến độ:', data.status); // 'queued' | 'invited' | 'joined' | 'failed'",
+        "  return data;",
+        "}"
+      ].join(NL);
+
+      const snippetPython = [
+        "# ========================================================",
+        "# Python 3 (Backend FastAPI, Django, Telegram Bot)",
+        "# Cài đặt: pip install httpx",
+        "# ========================================================",
+        "import httpx",
+        "",
+        "class CanvaServiceAPI:",
+        "    def __init__(self, base_url='" + baseUrl + "', api_key='" + secret + "'):",
+        "        self.client = httpx.Client(",
+        "            base_url=base_url,",
+        "            headers={'X-API-Key': api_key, 'Content-Type': 'application/json'},",
+        "            timeout=10.0",
+        "        )",
+        "",
+        "    def get_stock(self, pool='canva_default') -> int:",
+        "        # Kiểm tra số ghế trống khả dụng trước khi bán",
+        "        res = self.client.get('/stock', params={'pool': pool})",
+        "        res.raise_for_status()",
+        "        return res.json()['available']",
+        "",
+        "    def create_invite(self, order_code: str, email: str, pool='canva_default') -> dict:",
+        "        # Tạo đơn và gửi thư mời Canva cho khách (Idempotent)",
+        "        payload = {",
+        "            'order_code': order_code,",
+        "            'email': email.strip().lower(),",
+        "            'pool': pool,",
+        "            'attempt': 1",
+        "        }",
+        "        res = self.client.post('/invites', json=payload)",
+        "        res.raise_for_status()",
+        "        return res.json()",
+        "",
+        "    def get_invite_detail(self, order_code: str) -> dict:",
+        "        # Kiểm tra trạng thái đơn: queued, invited, joined",
+        "        res = self.client.get('/invites/' + order_code)",
+        "        res.raise_for_status()",
+        "        return res.json()"
+      ].join(NL);
+
+      const snippetPhp = [
+        "<?php",
+        "// ========================================================",
+        "// PHP / Laravel (Web bán hàng, WooCommerce, Laravel)",
+        "// ========================================================",
+        "use Illuminate\\Support\\Facades\\Http;",
+        "",
+        "class CanvaService {",
+        "    protected $baseUrl = '" + baseUrl + "';",
+        "    protected $apiKey = '" + secret + "';",
+        "",
+        "    public function getStock($pool = 'canva_default') {",
+        "        $response = Http::withHeaders([",
+        "            'X-API-Key' => $this->apiKey",
+        "        ])->get($this->baseUrl . '/stock', ['pool' => $pool]);",
+        "        return $response->json()['available'] ?? 0;",
+        "    }",
+        "",
+        "    public function inviteCustomer($orderCode, $customerEmail) {",
+        "        $response = Http::withHeaders([",
+        "            'X-API-Key' => $this->apiKey,",
+        "            'Content-Type' => 'application/json'",
+        "        ])->post($this->baseUrl . '/invites', [",
+        "            'order_code' => $orderCode,",
+        "            'email' => strtolower(trim($customerEmail)),",
+        "            'pool' => 'canva_default',",
+        "            'attempt' => 1",
+        "        ]);",
+        "        return $response->json();",
+        "    }",
+        "}"
+      ].join(NL);
+
+      const snippetCurl = [
+        "# ========================================================",
+        "# cURL CLI (Thử nghiệm Terminal hoặc Shell Script)",
+        "# ========================================================",
+        "",
+        "# 1. Kiểm tra số lượng ghế trống",
+        "curl -X GET '" + baseUrl + "/stock?pool=canva_default' " + BS,
+        "  -H 'X-API-Key: " + secret + "'",
+        "",
+        "# 2. Tiếp nhận đơn hàng & Gửi lời mời Canva cho khách",
+        "curl -X POST '" + baseUrl + "/invites' " + BS,
+        "  -H 'X-API-Key: " + secret + "' " + BS,
+        "  -H 'Content-Type: application/json' " + BS,
+        "  -d '" + JSON.stringify({order_code: "DH_20261030_1001", email: "khachhang@gmail.com", pool: "canva_default", attempt: 1}) + "'",
+        "",
+        "# 3. Tra cứu trạng thái đơn hàng",
+        "curl -X GET '" + baseUrl + "/invites/DH_20261030_1001' " + BS,
+        "  -H 'X-API-Key: " + secret + "'",
+        "",
+        "# 4. Lấy danh sách các Team Canva đang chạy",
+        "curl -X GET '" + baseUrl + "/teams' " + BS,
+        "  -H 'X-API-Key: " + secret + "'",
+        "",
+        "# 5. Hủy đơn hàng và giải phóng ghế",
+        "curl -X POST '" + baseUrl + "/invites/DH_20261030_1001/cancel' " + BS,
+        "  -H 'X-API-Key: " + secret + "' " + BS,
+        "  -H 'Content-Type: application/json' " + BS,
+        "  -d '" + JSON.stringify({reason: "Khách hủy đơn"}) + "'"
+      ].join(NL);
+
       const codeSnippets = {
-        node: `// ========================================================
-// Node.js / TypeScript (NestJS, Express, Axios)
-// Cài đặt: npm install axios
-// ========================================================
-import axios from 'axios';
-
-const canvaClient = axios.create({
-  baseURL: '${baseUrl}',
-  headers: {
-    'X-API-Key': '${secret}',
-    'Content-Type': 'application/json'
-  },
-  timeout: 10000
-});
-
-// 1. Kiểm tra số lượng ghế trống còn lại
-export async function checkCanvaStock(pool = 'canva_default') {
-  const { data } = await canvaClient.get('/stock', { params: { pool } });
-  console.log('Ghế trống:', data.available);
-  return data.available; // Số ghế khả dụng để bán
-}
-
-// 2. Tiếp nhận đơn hàng & Bắn lời mời Canva cho khách
-export async function createCanvaInvite(orderCode, customerEmail) {
-  try {
-    const { data } = await canvaClient.post('/invites', {
-      order_code: orderCode,        // Mã đơn hàng của bạn (VD: DH_1001)
-      email: customerEmail.trim(),  // Email tài khoản Canva của khách
-      pool: 'canva_default',
-      attempt: 1
-    });
-    console.log('Trạng thái đơn:', data.status); // 'queued'
-    return data;
-  } catch (error) {
-    if (error.response?.status === 409) {
-      console.warn('Xung đột đơn / Khách đã có trong team:', error.response.data.detail);
-    }
-    throw error;
-  }
-}
-
-// 3. Tra cứu tiến độ đơn hàng
-export async function getInviteStatus(orderCode) {
-  const { data } = await canvaClient.get(\`/invites/\${orderCode}\`);
-  console.log('Tiến độ:', data.status); // 'queued' | 'invited' | 'joined' | 'failed'
-  return data;
-}`,
-
-        python: `# ========================================================
-# Python 3 (Backend FastAPI, Django, Telegram Bot)
-# Cài đặt: pip install httpx
-# ========================================================
-import httpx
-
-class CanvaServiceAPI:
-    def __init__(self, base_url="${baseUrl}", api_key="${secret}"):
-        self.client = httpx.Client(
-            base_url=base_url,
-            headers={"X-API-Key": api_key, "Content-Type": "application/json"},
-            timeout=10.0
-        )
-
-    def get_stock(self, pool="canva_default") -> int:
-        # Kiểm tra số ghế trống khả dụng trước khi bán
-        res = self.client.get("/stock", params={"pool": pool})
-        res.raise_for_status()
-        return res.json()["available"]
-
-    def create_invite(self, order_code: str, email: str, pool="canva_default") -> dict:
-        # Tạo đơn và gửi thư mời Canva cho khách (Idempotent)
-        payload = {
-            "order_code": order_code,
-            "email": email.strip().lower(),
-            "pool": pool,
-            "attempt": 1
-        }
-        res = self.client.post("/invites", json=payload)
-        res.raise_for_status()
-        return res.json()
-
-    def get_invite_detail(self, order_code: str) -> dict:
-        # Kiểm tra trạng thái đơn: queued, invited, joined
-        res = self.client.get(f"/invites/{order_code}")
-        res.raise_for_status()
-        return res.json()
-
-# Sử dụng:
-# api = CanvaServiceAPI()
-# print("Tồn kho:", api.get_stock())
-# api.create_invite("DH_9999", "khach@gmail.com")`,
-
-        php: `<?php
-// ========================================================
-// PHP / Laravel (Web bán hàng, WooCommerce, Laravel)
-// Sử dụng Http Client của Laravel hoặc cURL thuần
-// ========================================================
-
-use Illuminate\\Support\\Facades\\Http;
-
-class CanvaService {
-    protected $baseUrl = '${baseUrl}';
-    protected $apiKey = '${secret}';
-
-    // 1. Kiểm tra kho ghế
-    public function getStock($pool = 'canva_default') {
-        $response = Http::withHeaders([
-            'X-API-Key' => $this->apiKey
-        ])->get("{$this->baseUrl}/stock", ['pool' => $pool]);
-
-        return $response->json()['available'] ?? 0;
-    }
-
-    // 2. Tạo đơn và mời khách
-    public function inviteCustomer($orderCode, $customerEmail) {
-        $response = Http::withHeaders([
-            'X-API-Key' => $this->apiKey,
-            'Content-Type' => 'application/json'
-        ])->post("{$this->baseUrl}/invites", [
-            'order_code' => $orderCode,
-            'email' => strtolower(trim($customerEmail)),
-            'pool' => 'canva_default',
-            'attempt' => 1
-        ]);
-
-        return $response->json();
-    }
-}`,
-
-        curl: `# ========================================================
-# cURL CLI (Thử nghiệm Terminal hoặc Shell Script)
-# ========================================================
-
-# 1. Kiểm tra số lượng ghế trống
-curl -X GET "${baseUrl}/stock?pool=canva_default" \\
-  -H "X-API-Key: ${secret}"
-
-# 2. Tiếp nhận đơn hàng & Gửi lời mời Canva cho khách
-curl -X POST "${baseUrl}/invites" \\
-  -H "X-API-Key: ${secret}" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "order_code": "DH_20261030_1001",
-    "email": "khachhang@gmail.com",
-    "pool": "canva_default",
-    "attempt": 1
-  }'
-
-# 3. Tra cứu trạng thái đơn hàng (đã vào team chưa)
-curl -X GET "${baseUrl}/invites/DH_20261030_1001" \\
-  -H "X-API-Key: ${secret}"
-
-# 4. Lấy danh sách các Team Canva đang chạy
-curl -X GET "${baseUrl}/teams" \\
-  -H "X-API-Key: ${secret}"
-
-# 5. Hủy đơn hàng và giải phóng ghế
-curl -X POST "${baseUrl}/invites/DH_20261030_1001/cancel" \\
-  -H "X-API-Key: ${secret}" \\
-  -H "Content-Type: application/json" \\
-  -d '{"reason": "Khách hủy đơn"}'`
+        node: snippetNode,
+        python: snippetPython,
+        php: snippetPhp,
+        curl: snippetCurl
       };
+
+      const endpointsList = [
+        {
+          method: 'GET',
+          path: '/v1/stock?pool=canva_default',
+          title: 'Kiểm Tra Số Lượng Ghế Trống (Check Stock)',
+          desc: 'Website bán hàng gọi trước khi thanh toán để biết hệ thống còn ghế Canva để bán hay không.',
+          response: JSON.stringify({ available: 13, inventory_revision: 16, as_of: "2026-10-30T07:31:02Z" }, null, 2)
+        },
+        {
+          method: 'POST',
+          path: '/v1/invites',
+          title: 'Tiếp Nhận Đơn Hàng & Gửi Lời Mời Canva Cho Khách',
+          desc: 'Tự động gán khách vào Team còn trống nhiều nhất và kích hoạt Worker gửi thư mời vào email khách. Đảm bảo tính Idempotent.',
+          body: JSON.stringify({ order_code: "DH_20261030_001", email: "khachhang@gmail.com", pool: "canva_default", attempt: 1 }, null, 2),
+          response: JSON.stringify({ status: "queued", service_accepted_at: "2026-10-30T07:31:02Z", accepted_revision: 16, wait_reason: null }, null, 2)
+        },
+        {
+          method: 'GET',
+          path: '/v1/invites/{order_code}',
+          title: 'Tra Cứu Tiến Độ & Trạng Thái Đơn Hàng',
+          desc: 'Kiểm tra trạng thái đơn: queued (đang chờ), invited (đã gửi thư), joined (khách đã bấm vào team), failed (lỗi).',
+          response: JSON.stringify({ order_code: "DH_20261030_001", status: "joined", email: "khachhang@gmail.com", attempt: 1, reservation: { hold_state: "active", team_ref: "1" } }, null, 2)
+        },
+        {
+          method: 'GET',
+          path: '/v1/teams',
+          title: 'Lấy Danh Sách Các Team Canva Đang Hoạt Động',
+          desc: 'Trả về tất cả các Team, Brand ID, tổng sức chứa và số ghế còn trống từng team.',
+          response: JSON.stringify({ teams: [{ id: 1, external_team_id: "BAHYANr--xI", team_name: "Đội của Mark", pool: "canva_default", capacity: 50, members_count: 34, free_seats: 13 }] }, null, 2)
+        },
+        {
+          method: 'POST',
+          path: '/v1/invites/{order_code}/cancel',
+          title: 'Hủy Đơn Hàng & Giải Phóng Ghế Canva',
+          desc: 'Dùng khi khách hủy mua hoặc hoàn tiền. Ghế đang giữ sẽ được hoàn lại kho ngay lập tức.',
+          body: JSON.stringify({ reason: "Khách hủy đơn hoặc hoàn tiền" }, null, 2),
+          response: JSON.stringify({ status: "cancelled", order_code: "DH_20261030_001" }, null, 2)
+        },
+        {
+          method: 'POST',
+          path: '/v1/invites/{order_code}/reinvite',
+          title: 'Gửi Lại Thư Mời Canva (Reinvite)',
+          desc: 'Bắn lại thư mời nếu khách bị thất lạc email hoặc link mời hết hạn.',
+          body: JSON.stringify({ email: "khachhang@gmail.com", attempt: 2 }, null, 2),
+          response: JSON.stringify({ status: "queued", order_code: "DH_20261030_001" }, null, 2)
+        }
+      ];
 
       return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -2254,7 +2309,7 @@ curl -X POST "${baseUrl}/invites/DH_20261030_1001/cancel" \\
                     {secret.slice(0, 18)}...{secret.slice(-10)}
                   </span>
                   <button
-                    onClick={() => copyText(`X-API-Key: ${secret}`, 'Đã sao chép Header!')}
+                    onClick={() => copyText("X-API-Key: " + secret, 'Đã sao chép Header!')}
                     style={{ background: 'var(--bg-card)', border: '1px solid var(--color-border)', color: 'var(--text-muted)', padding: '2px 8px', borderRadius: 4, fontSize: 11, cursor: 'pointer' }}
                   >
                     Copy Header
@@ -2301,61 +2356,7 @@ curl -X POST "${baseUrl}/invites/DH_20261030_1001/cancel" \\
           {/* TAB 1: ENDPOINTS REFERENCE */}
           {subTab === 'endpoints' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {[
-                {
-                  method: 'GET',
-                  path: '/v1/stock?pool=canva_default',
-                  title: 'Kiểm Tra Số Lượng Ghế Trống (Check Stock)',
-                  desc: 'Website bán hàng gọi trước khi thanh toán để biết hệ thống còn ghế Canva để bán hay không.',
-                  headers: ['X-API-Key: <SECRET_KEY>'],
-                  query: [{ name: 'pool', type: 'string', desc: 'Pool phân bổ (mặc định: canva_default)' }],
-                  response: '{\n  "available": 16,\n  "inventory_revision": 11,\n  "as_of": "2026-10-30T07:19:51.932557Z"\n}'
-                },
-                {
-                  method: 'POST',
-                  path: '/v1/invites',
-                  title: 'Tiếp Nhận Đơn Hàng & Gửi Lời Mời Canva Cho Khách',
-                  desc: 'Tự động gán khách vào Team còn trống nhiều nhất và kích hoạt Worker gửi thư mời vào email khách. Đảm bảo tính Idempotent (không bị gửi trùng nếu retry).',
-                  headers: ['X-API-Key: <SECRET_KEY>', 'Content-Type: application/json'],
-                  body: '{\n  "order_code": "DH_20261030_001",\n  "email": "khachhang@gmail.com",\n  "pool": "canva_default",\n  "attempt": 1\n}',
-                  response: '{\n  "status": "queued",\n  "service_accepted_at": "2026-10-30T07:19:51.932557Z",\n  "accepted_revision": 11,\n  "wait_reason": null\n}'
-                },
-                {
-                  method: 'GET',
-                  path: '/v1/invites/{order_code}',
-                  title: 'Tra Cứu Tiến Độ & Trạng Thái Đơn Hàng',
-                  desc: 'Kiểm tra trạng thái đơn: queued (đang chờ), invited (đã gửi thư), joined (khách đã bấm vào team), failed (lỗi).',
-                  headers: ['X-API-Key: <SECRET_KEY>'],
-                  params: [{ name: 'order_code', type: 'string', desc: 'Mã đơn hàng cần tra cứu' }],
-                  response: '{\n  "order_code": "DH_20261030_001",\n  "status": "joined",\n  "email": "khachhang@gmail.com",\n  "attempt": 1,\n  "invite_round": 1,\n  "reservation": {\n    "hold_state": "active",\n    "team_ref": "1"\n  }\n}'
-                },
-                {
-                  method: 'GET',
-                  path: '/v1/teams',
-                  title: 'Lấy Danh Sách Các Team Canva Đang Hoạt Động',
-                  desc: 'Trả về tất cả các Team, Brand ID, tổng sức chứa và số ghế còn trống từng team.',
-                  headers: ['X-API-Key: <SECRET_KEY>'],
-                  response: '{\n  "teams": [\n    {\n      "id": 1,\n      "external_team_id": "BAHYANr--xI",\n      "team_name": "Đội của Mark",\n      "pool": "canva_default",\n      "capacity": 50,\n      "members_count": 34,\n      "free_seats": 16\n    }\n  ]\n}'
-                },
-                {
-                  method: 'POST',
-                  path: '/v1/invites/{order_code}/cancel',
-                  title: 'Hủy Đơn Hàng & Giải Phóng Ghế Canva',
-                  desc: 'Dùng khi khách hủy mua hoặc hoàn tiền. Ghế đang giữ sẽ được hoàn lại kho ngay lập tức.',
-                  headers: ['X-API-Key: <SECRET_KEY>', 'Content-Type: application/json'],
-                  body: '{\n  "reason": "Khách hủy đơn hoặc hoàn tiền"\n}',
-                  response: '{\n  "status": "cancelled",\n  "order_code": "DH_20261030_001"\n}'
-                },
-                {
-                  method: 'POST',
-                  path: '/v1/invites/{order_code}/reinvite',
-                  title: 'Gửi Lại Thư Mời Canva (Reinvite)',
-                  desc: 'Bắn lại thư mời nếu khách bị thất lạc email hoặc link mời hết hạn.',
-                  headers: ['X-API-Key: <SECRET_KEY>', 'Content-Type: application/json'],
-                  body: '{\n  "email": "khachhang@gmail.com",\n  "attempt": 2\n}',
-                  response: '{\n  "status": "queued",\n  "order_code": "DH_20261030_001"\n}'
-                }
-              ].map((ep, idx) => (
+              {endpointsList.map((ep, idx) => (
                 <div key={idx} style={{
                   background: 'var(--bg-card)',
                   border: '1px solid var(--color-border)',
@@ -2539,7 +2540,7 @@ curl -X POST "${baseUrl}/invites/DH_20261030_1001/cancel" \\
                       if (v === 'stock') handleSelectEndpoint('GET', '/v1/stock?pool=canva_default');
                       if (v === 'teams') handleSelectEndpoint('GET', '/v1/teams');
                       if (v === 'healthz') handleSelectEndpoint('GET', '/v1/healthz');
-                      if (v === 'invite_post') handleSelectEndpoint('POST', '/v1/invites', '{\n  "order_code": "' + generateOrderCode() + '",\n  "email": "test@gmail.com",\n  "pool": "canva_default",\n  "attempt": 1\n}');
+                      if (v === 'invite_post') handleSelectEndpoint('POST', '/v1/invites', defaultPayload);
                       if (v === 'invite_get') handleSelectEndpoint('GET', '/v1/invites/DH_TEST_01');
                     }}
                     style={{
@@ -2749,8 +2750,7 @@ curl -X POST "${baseUrl}/invites/DH_20261030_1001/cancel" \\
               <div style={{ marginTop: 8 }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-dim)', marginBottom: 6 }}>VÍ DỤ ĐỒNG BỘ EVENT BẰNG CURL:</div>
                 <pre style={{ background: '#050811', border: '1px solid var(--color-border)', borderRadius: 6, padding: 14, color: '#38bdf8', fontSize: 12, overflowX: 'auto', margin: 0 }}>
-{`curl -X GET "${baseUrl}/events?after_id=0" \\
-  -H "X-API-Key: ${secret}"`}
+                  {"curl -X GET '" + baseUrl + "/events?after_id=0' " + BS + NL + "  -H 'X-API-Key: " + secret + "'"}
                 </pre>
               </div>
             </div>
