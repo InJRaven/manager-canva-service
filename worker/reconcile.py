@@ -51,6 +51,170 @@ def _brand_for_team(team: sqlite3.Row) -> str:
     return team["external_team_id"] or f"team_{team['id']}"
 
 
+def sync_team_members_in_txn(
+    txn: sqlite3.Connection,
+    team_id: int,
+    members_raw: list[dict],
+    now_iso: str,
+    *,
+    brand_creation_date: str | None = None,
+    owner_email: str | None = None,
+) -> None:
+    """Synchronize `team_members` with live Canva roster & historical `joined_at` timestamps
+    from `findbrandmembershipevents` (`GET /_ajax/profile/memberships/events`).
+    """
+    txn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS team_members (
+            team_id INTEGER NOT NULL,
+            email TEXT NOT NULL,
+            user_id TEXT,
+            display_name TEXT,
+            role TEXT,
+            joined_at TEXT,
+            first_seen_at TEXT,
+            is_initial INTEGER DEFAULT 0,
+            order_code TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (team_id, email)
+        )
+        """
+    )
+    existing_rows = txn.execute(
+        "SELECT * FROM team_members WHERE team_id = ?", (team_id,)
+    ).fetchall()
+    existing_map = {r["email"]: dict(r) for r in existing_rows}
+    is_first_scan = len(existing_map) == 0
+    owner_norm = (owner_email or "").strip().lower()
+    seen_emails: set[str] = set()
+
+    for m in members_raw:
+        m_email = (m.get("email") or "").strip().lower()
+        if not m_email:
+            continue
+        seen_emails.add(m_email)
+        inv_row = txn.execute(
+            "SELECT id, order_code, joined_at, status FROM invites "
+            "WHERE LOWER(TRIM(email)) = ? ORDER BY id DESC LIMIT 1",
+            (m_email,),
+        ).fetchone()
+
+        canva_j_at = m.get("joined_at")
+        if not canva_j_at and brand_creation_date:
+            role_upper = str(m.get("role") or "").upper()
+            if role_upper in ("A", "ADMIN", "OWNER") or (owner_norm and m_email == owner_norm):
+                canva_j_at = brand_creation_date
+
+        inv_j_at = inv_row["joined_at"] if (inv_row and inv_row["joined_at"]) else None
+        oc = inv_row["order_code"] if inv_row else None
+
+        if (
+            inv_row
+            and inv_row["status"] == "joined"
+            and canva_j_at
+            and inv_row["joined_at"] != canva_j_at
+        ):
+            txn.execute(
+                "UPDATE invites SET joined_at = ?, updated_at = ? WHERE id = ?",
+                (canva_j_at, now_iso, inv_row["id"]),
+            )
+
+        if m_email in existing_map:
+            rec = existing_map[m_email]
+            j_at = (
+                canva_j_at
+                or rec.get("joined_at")
+                or inv_j_at
+                or (now_iso if (inv_row and inv_row["status"] == "joined") else None)
+            )
+            final_oc = oc or rec.get("order_code")
+            init_flag = 0 if j_at else rec.get("is_initial", 0)
+            txn.execute(
+                """
+                UPDATE team_members
+                   SET user_id = COALESCE(?, user_id),
+                       display_name = COALESCE(?, display_name),
+                       role = COALESCE(?, role),
+                       joined_at = ?,
+                       is_initial = ?,
+                       order_code = ?,
+                       updated_at = ?
+                 WHERE team_id = ? AND email = ?
+                """,
+                (
+                    m.get("user_id"),
+                    m.get("display_name"),
+                    m.get("role"),
+                    j_at,
+                    init_flag,
+                    final_oc,
+                    now_iso,
+                    team_id,
+                    m_email,
+                ),
+            )
+            m["joined_at"] = j_at
+            m["first_seen_at"] = rec.get("first_seen_at")
+            m["is_initial"] = init_flag
+            m["order_code"] = final_oc
+        else:
+            if canva_j_at or inv_j_at:
+                j_at = canva_j_at or inv_j_at
+                init_flag = 0
+            elif inv_row and inv_row["status"] == "joined":
+                j_at = now_iso
+                init_flag = 0
+            elif is_first_scan:
+                j_at = None
+                init_flag = 1
+            else:
+                j_at = now_iso
+                init_flag = 0
+
+            txn.execute(
+                """
+                INSERT INTO team_members
+                    (team_id, email, user_id, display_name, role, joined_at, first_seen_at, is_initial, order_code, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(team_id, email) DO UPDATE SET
+                    user_id = COALESCE(excluded.user_id, team_members.user_id),
+                    display_name = COALESCE(excluded.display_name, team_members.display_name),
+                    role = COALESCE(excluded.role, team_members.role),
+                    joined_at = COALESCE(excluded.joined_at, team_members.joined_at),
+                    is_initial = CASE
+                        WHEN COALESCE(excluded.joined_at, team_members.joined_at) IS NOT NULL THEN 0
+                        ELSE team_members.is_initial
+                    END,
+                    order_code = COALESCE(excluded.order_code, team_members.order_code),
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    team_id,
+                    m_email,
+                    m.get("user_id"),
+                    m.get("display_name"),
+                    m.get("role"),
+                    j_at,
+                    now_iso,
+                    init_flag,
+                    oc,
+                    now_iso,
+                ),
+            )
+            m["joined_at"] = j_at
+            m["first_seen_at"] = now_iso
+            m["is_initial"] = init_flag
+            m["order_code"] = oc
+
+    if seen_emails:
+        for old_email in existing_map:
+            if old_email not in seen_emails:
+                txn.execute(
+                    "DELETE FROM team_members WHERE team_id = ? AND email = ?",
+                    (team_id, old_email),
+                )
+
+
 def _update_team_snapshot_in_txn(
     txn: sqlite3.Connection, team_id: int, snap: TeamSnapshot, now_iso: str
 ) -> None:
@@ -84,6 +248,18 @@ def _update_team_snapshot_in_txn(
             team_id,
         ),
     )
+    if snap.member_details or snap.member_join_dates:
+        details = snap.member_details or [
+            {"email": m, "joined_at": snap.member_join_dates.get(m.strip().lower())}
+            for m in snap.members
+        ]
+        sync_team_members_in_txn(
+            txn,
+            team_id,
+            details,
+            now_iso,
+            brand_creation_date=snap.brand_creation_date,
+        )
 
 
 def _select_usable_team(
@@ -532,6 +708,7 @@ def reconcile_active_invites(
 
         # 1. Joined check (applies to both `invited` and `vanished`)
         if email in members_norm:
+            joined_ts = snap.member_join_dates.get(email) or now_iso
             with write_txn(conn) as txn:
                 _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                 txn.execute(
@@ -547,7 +724,7 @@ def reconcile_active_invites(
                            updated_at = ?
                      WHERE id = ?
                     """,
-                    (now_iso, now_iso, now_iso, inv["id"]),
+                    (joined_ts, now_iso, now_iso, inv["id"]),
                 )
             fulfill_hold(conn, order_code)
             outbox.emit(

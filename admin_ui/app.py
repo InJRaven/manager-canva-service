@@ -31,7 +31,7 @@ from app.config import load_dotenv_if_present
 from app.db.connection import bump_inventory_revision, write_txn
 from app.schemas.events import EventType
 from app.service import outbox
-from app.service.stock import fulfill_hold, team_free_seats
+from app.service.stock import fulfill_hold, release_hold, team_free_seats
 from sheets.cookie_parser import CookieValidationError, parse_canva_cookies
 from sheets.sync import import_account_session
 
@@ -57,10 +57,16 @@ def mask_email(email: str | None) -> str | None:
 
 
 def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dict[str, Any]:
-    """Fetch live brand info, full member roster, and pending invitations from Canva and update DB + cache."""
+    """Fetch live brand info, full member roster (with historical `joined_at` from
+    `findbrandmembershipevents`), and pending invitations from Canva and update DB + cache.
+    """
     from app.service.stock import fulfill_hold
     from worker.canva_client import TeamSnapshot
-    from worker.reconcile import _load_account_cookies, _update_team_snapshot_in_txn
+    from worker.reconcile import (
+        _load_account_cookies,
+        _update_team_snapshot_in_txn,
+        sync_team_members_in_txn,
+    )
     import invite_lib
 
     team_id = int(team_row["id"])
@@ -68,14 +74,26 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
     if not brand:
         return {"members": [], "pending": [], "synced_at": None}
 
-    cookies = _load_account_cookies(conn, int(team_row["account_id"]))
+    acc_id = int(team_row["account_id"])
+    cookies = _load_account_cookies(conn, acc_id)
+    acc_row = conn.execute(
+        "SELECT owner_email FROM accounts WHERE id = ?", (acc_id,)
+    ).fetchone()
+    owner_email = acc_row["owner_email"] if acc_row else None
+
     info = invite_lib.brand_info(brand, cookies)
     members_raw = invite_lib.members(brand, cookies)
     pending_raw = invite_lib.pending(brand, cookies)
+    brand_created = info.get("creation_date")
 
     member_emails = [
         (m.get("email") or "").strip().lower() for m in members_raw if m.get("email")
     ]
+    canva_join_by_email = {
+        (m.get("email") or "").strip().lower(): m["joined_at"]
+        for m in members_raw
+        if m.get("email") and m.get("joined_at")
+    }
     pending_emails = [
         (p.get("email") or "").strip().lower() for p in pending_raw if p.get("email")
     ]
@@ -86,157 +104,48 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
         capacity_detected=int(cap) if isinstance(cap, int) and cap > 0 else None,
         team_name=info.get("display_name"),
         health="ok",
+        member_join_dates=canva_join_by_email,
+        brand_creation_date=brand_created,
     )
     now_iso = _now()
     with write_txn(conn) as txn:
         _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
         bump_inventory_revision(txn)
 
-    # 1. Ensure table team_members exists to track persistent joined_at timestamps
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS team_members (
-            team_id INTEGER NOT NULL,
-            email TEXT NOT NULL,
-            user_id TEXT,
-            display_name TEXT,
-            role TEXT,
-            joined_at TEXT,
-            first_seen_at TEXT,
-            is_initial INTEGER DEFAULT 0,
-            order_code TEXT,
-            updated_at TEXT,
-            PRIMARY KEY (team_id, email)
-        )
-        """
-    )
-
-    # 2. Auto-reconcile open invites that are now in member_emails
+    # Auto-reconcile open invites that are now in member_emails
     open_invites = conn.execute(
         "SELECT * FROM invites WHERE status IN ('queued', 'inviting', 'invited', 'revoking', 'vanished')",
     ).fetchall()
     for o_inv in open_invites:
         o_email = o_inv["email"].strip().lower()
         if o_email in member_emails:
+            j_ts = canva_join_by_email.get(o_email) or o_inv["joined_at"] or now_iso
             try:
                 with write_txn(conn) as txn:
                     txn.execute(
                         """
                         UPDATE invites
                            SET status = 'joined',
-                               joined_at = COALESCE(joined_at, ?),
+                               joined_at = ?,
                                updated_at = ?
                          WHERE id = ?
                         """,
-                        (now_iso, now_iso, o_inv["id"]),
+                        (j_ts, now_iso, o_inv["id"]),
                     )
                 fulfill_hold(conn, o_inv["order_code"])
-            except Exception as e:
-                logger.warning("Auto-reconcile invite exception for %s: %s", o_inv["id"], e)
+            except Exception:
+                pass
 
-    # 3. Synchronize team_members persistent history
-    existing_rows = conn.execute(
-        "SELECT * FROM team_members WHERE team_id = ?", (team_id,)
-    ).fetchall()
-    existing_map = {r["email"]: dict(r) for r in existing_rows}
-    is_first_scan = len(existing_map) == 0
-
-    # 3a. Remove members who left or were kicked from Canva
-    member_emails_set = {
-        (m.get("email") or "").strip().lower() for m in members_raw if m.get("email")
-    }
-    if not is_first_scan:
-        for ex_email in list(existing_map.keys()):
-            if ex_email.lower().strip() not in member_emails_set:
-                with write_txn(conn) as txn:
-                    txn.execute(
-                        "DELETE FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
-                        (team_id, ex_email),
-                    )
-                    txn.execute(
-                        """
-                        UPDATE invites
-                           SET status = 'closed',
-                               closed_at = ?,
-                               updated_at = ?
-                         WHERE (team_id = ? OR pool = ?)
-                           AND LOWER(TRIM(email)) = ?
-                           AND status = 'joined'
-                        """,
-                        (now_iso, now_iso, team_id, team_row["pool"], ex_email),
-                    )
-                existing_map.pop(ex_email, None)
-
-    for m in members_raw:
-        m_email = (m.get("email") or "").strip().lower()
-        if not m_email:
-            continue
-        inv_row = conn.execute(
-            "SELECT order_code, joined_at, status FROM invites WHERE LOWER(TRIM(email)) = ? ORDER BY id DESC LIMIT 1",
-            (m_email,),
-        ).fetchone()
-
-        if m_email in existing_map:
-            rec = existing_map[m_email]
-            if not rec.get("joined_at") and inv_row and (inv_row["joined_at"] or inv_row["status"] == "joined"):
-                j_at = inv_row["joined_at"] or now_iso
-                oc = inv_row["order_code"]
-                with write_txn(conn) as txn:
-                    txn.execute(
-                        "UPDATE team_members SET joined_at = ?, order_code = ?, updated_at = ? WHERE team_id = ? AND email = ?",
-                        (j_at, oc, now_iso, team_id, m_email),
-                    )
-                rec["joined_at"] = j_at
-                rec["order_code"] = oc
-            m["joined_at"] = rec.get("joined_at")
-            m["first_seen_at"] = rec.get("first_seen_at")
-            m["is_initial"] = rec.get("is_initial", 0)
-            m["order_code"] = rec.get("order_code")
-        else:
-            if inv_row and (inv_row["joined_at"] or inv_row["status"] == "joined"):
-                j_at = inv_row["joined_at"] or now_iso
-                oc = inv_row["order_code"]
-                init_flag = 0
-            elif is_first_scan:
-                j_at = None
-                oc = None
-                init_flag = 1
-            else:
-                j_at = now_iso
-                oc = None
-                init_flag = 0
-
-            with write_txn(conn) as txn:
-                txn.execute(
-                    """
-                    INSERT INTO team_members
-                        (team_id, email, user_id, display_name, role, joined_at, first_seen_at, is_initial, order_code, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(team_id, email) DO UPDATE SET
-                        user_id = excluded.user_id,
-                        display_name = excluded.display_name,
-                        role = excluded.role,
-                        joined_at = COALESCE(team_members.joined_at, excluded.joined_at),
-                        order_code = COALESCE(team_members.order_code, excluded.order_code),
-                        updated_at = excluded.updated_at
-                    """,
-                    (
-                        team_id,
-                        m_email,
-                        m.get("user_id"),
-                        m.get("display_name"),
-                        m.get("role"),
-                        j_at,
-                        now_iso,
-                        init_flag,
-                        oc,
-                        now_iso,
-                    ),
-                )
-            m["joined_at"] = j_at
-            m["first_seen_at"] = now_iso
-            m["is_initial"] = init_flag
-            m["order_code"] = oc
+    # Synchronize team_members persistent history (including historical join dates from Canva)
+    with write_txn(conn) as txn:
+        sync_team_members_in_txn(
+            txn,
+            team_id,
+            members_raw,
+            now_iso,
+            brand_creation_date=brand_created,
+            owner_email=owner_email,
+        )
 
     # 4. Auto-detect and populate account owner_email, owner_name, and label
     acc_id = team_row["account_id"] if "account_id" in team_row.keys() else None
@@ -316,6 +225,11 @@ class ManualResolveRequest(BaseModel):
 
 class DeletePendingRequest(BaseModel):
     email: str
+
+
+class RemoveMemberRequest(BaseModel):
+    user_id: str | None = None
+    email: str | None = None
 
 
 _ADMIN_HTML = """<!DOCTYPE html>
@@ -757,20 +671,20 @@ _ADMIN_HTML = """<!DOCTYPE html>
         }
       };
 
-      const handleRemoveMember = async (email) => {
-        if (!confirm(`Xóa thành viên ${email} khỏi Team Canva này? Thao tác này sẽ giải phóng 1 ghế!`)) return;
+      const handleRemoveMember = async (email, userId = null) => {
+        if (!confirm(`Xóa thành viên ${email || userId} khỏi Team Canva này? Thao tác này sẽ giải phóng 1 ghế!`)) return;
         try {
-          const res = await fetch(`/admin/teams/${rosterModal.team.id}/members/delete`, {
+          const res = await fetch(`/admin/teams/${rosterModal.team.id}/members/remove`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email })
+            body: JSON.stringify({ email: email || null, user_id: userId || null })
           }).then(r => r.json());
-          if (res.status === 'ok') {
-            addToast(`Đã thu hồi ghế của ${email}!`, 'success');
-            setRosterModal(prev => ({ ...prev, members: prev.members.filter(m => m.email.toLowerCase() !== email.toLowerCase()) }));
+          if (res.status === 'ok' || res.ok) {
+            addToast(`Đã thu hồi ghế của ${email || userId}!`, 'success');
+            setRosterModal(prev => ({ ...prev, members: prev.members.filter(m => (m.email || '').toLowerCase() !== (email || '').toLowerCase() && (!userId || m.user_id !== userId)) }));
             loadData(true);
           } else {
-            addToast('Lỗi: ' + res.error, 'error');
+            addToast('Lỗi: ' + (res.detail || res.error || 'Không thể xóa thành viên'), 'error');
           }
         } catch (err) {
           addToast('Lỗi: ' + err.message, 'error');
@@ -2321,7 +2235,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
                               <td style={{ padding: '10px 8px', textAlign: 'right' }}>
                                 {!isOwner && (
                                   <button
-                                    onClick={() => handleRemoveMember(m.email)}
+                                    onClick={() => handleRemoveMember(m.email, m.user_id)}
                                     style={{
                                       background: 'var(--color-danger-light)',
                                       color: 'var(--color-danger)',
@@ -3209,7 +3123,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
       );
     }
 
-const container = document.getElementById('root');
+    const container = document.getElementById('root');
     const root = ReactDOM.createRoot(container);
     root.render(<EnterpriseAdminPortal />);
   </script>
@@ -3907,8 +3821,8 @@ def create_admin_app() -> FastAPI:
                     "pending": roster.get("pending", []),
                     "synced_at": roster.get("synced_at"),
                 }
-            except Exception as e:
-                logger.warning("Live scan error for roster: %s", e)
+            except Exception:
+                pass
 
         # 1. In-memory cache
         roster = _TEAM_ROSTER_CACHE.get(team_id)
@@ -3967,8 +3881,8 @@ def create_admin_app() -> FastAPI:
                     "pending": roster.get("pending", []),
                     "synced_at": roster.get("synced_at"),
                 }
-            except Exception as e:
-                logger.warning("Live scan error for roster: %s", e)
+            except Exception:
+                pass
 
         return {
             "ok": True,
@@ -3979,64 +3893,123 @@ def create_admin_app() -> FastAPI:
             "synced_at": None,
         }
 
+    @admin.post("/admin/teams/{team_id}/members/remove")
     @admin.post("/admin/teams/{team_id}/members/delete")
-    async def delete_team_member(
+    async def remove_team_member_endpoint(
         team_id: int,
-        req: DeletePendingRequest,
+        req: RemoveMemberRequest,
         conn: sqlite3.Connection = Depends(get_db),
     ) -> dict:
-        """Revoke an active team member from Canva and update database counts."""
+        """Remove an existing member from the Canva team (`POST /_ajax/profile/brands/members`)
+        and synchronize `team_members`, `invites`, and `order_reservations`.
+        """
+        from worker.canva_client import TeamSnapshot  # ensures tools/ is on sys.path
+        from worker.reconcile import _load_account_cookies
+        import invite_lib
+
+        if not (req.user_id and req.user_id.strip()) and not (req.email and req.email.strip()):
+            raise HTTPException(status_code=400, detail="missing_user_id_or_email")
+
         t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
-        if t is None:
+        if t is None or not t["external_team_id"]:
             raise HTTPException(status_code=404, detail="team_not_found")
 
-        email_clean = req.email.strip().lower()
+        norm_email = req.email.strip().lower() if req.email else None
+        target_uid = req.user_id.strip() if req.user_id else None
 
-        try:
-            with write_txn(conn) as txn:
+        # If user_id not supplied, check local `team_members` first before hitting Canva
+        if not target_uid and norm_email:
+            tm_row = conn.execute(
+                "SELECT user_id FROM team_members WHERE team_id = ? AND email = ?",
+                (team_id, norm_email),
+            ).fetchone()
+            if tm_row and tm_row["user_id"]:
+                target_uid = tm_row["user_id"]
+
+        # If email not supplied, look up email from local `team_members` by user_id
+        if not norm_email and target_uid:
+            tm_row = conn.execute(
+                "SELECT email FROM team_members WHERE team_id = ? AND user_id = ?",
+                (team_id, target_uid),
+            ).fetchone()
+            if tm_row and tm_row["email"]:
+                norm_email = tm_row["email"].strip().lower()
+
+        cookies = _load_account_cookies(conn, int(t["account_id"]))
+        status_code, body = invite_lib.remove_member(
+            t["external_team_id"],
+            cookies,
+            user_id=target_uid,
+            email=norm_email,
+        )
+        if status_code != 200 or (isinstance(body, dict) and body.get("type") == "ERROR"):
+            raise HTTPException(
+                status_code=502 if status_code != 404 else 404,
+                detail=body.get("error") if isinstance(body, dict) and body.get("error") else f"canva_remove_failed_{status_code}",
+            )
+
+        now_iso = _now()
+        affected_orders: list[str] = []
+        with write_txn(conn) as txn:
+            if norm_email:
                 txn.execute(
-                    "DELETE FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
-                    (team_id, email_clean),
+                    "DELETE FROM team_members WHERE team_id = ? AND email = ?",
+                    (team_id, norm_email),
                 )
+                inv_rows = txn.execute(
+                    "SELECT id, order_code FROM invites WHERE team_id = ? AND LOWER(TRIM(email)) = ? AND status = 'joined'",
+                    (team_id, norm_email),
+                ).fetchall()
+                for ir in inv_rows:
+                    affected_orders.append(ir["order_code"])
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'cancelled',
+                               closed_at = ?,
+                               last_error = 'removed_from_team',
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, ir["id"]),
+                    )
+            elif target_uid:
                 txn.execute(
-                    """
-                    UPDATE invites
-                       SET status = 'closed',
-                           closed_at = ?,
-                           updated_at = ?
-                     WHERE LOWER(TRIM(email)) = ? AND status = 'joined'
-                    """,
-                    (_now(), _now(), email_clean),
+                    "DELETE FROM team_members WHERE team_id = ? AND user_id = ?",
+                    (team_id, target_uid),
                 )
-                cnt_row = txn.execute(
-                    "SELECT COUNT(*) AS c FROM team_members WHERE team_id = ?",
-                    (team_id,),
-                ).fetchone()
-                new_cnt = cnt_row["c"] if cnt_row else 0
-                txn.execute(
-                    "UPDATE teams SET members_count = ?, updated_at = ? WHERE id = ?",
-                    (new_cnt, _now(), team_id),
-                )
-                bump_inventory_revision(txn)
-        except Exception as e:
-            logger.warning("Error deleting member from DB: %s", e)
 
-        if team_id in _TEAM_ROSTER_CACHE:
-            c = _TEAM_ROSTER_CACHE[team_id]
-            if "members" in c:
-                c["members"] = [m for m in c["members"] if (m.get("email") or "").strip().lower() != email_clean]
+            txn.execute(
+                "INSERT INTO audit (account_id, team_id, kind, detail) VALUES (?, ?, 'member_removed', ?)",
+                (
+                    t["account_id"],
+                    team_id,
+                    json.dumps(
+                        {
+                            "user_id": target_uid,
+                            "email": norm_email,
+                            "affected_orders": affected_orders,
+                        }
+                    ),
+                ),
+            )
+            bump_inventory_revision(txn)
 
-        if t["external_team_id"] and t["account_id"]:
-            try:
-                from worker.reconcile import _load_account_cookies
-                import invite_lib
-                cookies = _load_account_cookies(conn, int(t["account_id"]))
-                invite_lib.delete(t["external_team_id"], email_clean, cookies)
-            except Exception as e:
-                logger.warning("Canva member delete attempt: %s", e)
+        for oc in affected_orders:
+            release_hold(conn, oc, "member_removed")
 
-        return {"ok": True, "status": "ok", "email": email_clean}
-
+        roster = _scan_and_cache_team(conn, t)
+        t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        return {
+            "ok": True,
+            "status": "ok",
+            "canva_status": status_code,
+            "removed_user_id": target_uid,
+            "removed_email": norm_email,
+            "affected_orders": affected_orders,
+            "members_count": len(roster["members"]),
+            "free_seats": team_free_seats(conn, t_after),
+        }
     @admin.post("/admin/test-invite")
     async def admin_test_invite(
         order_code: str = Form(...),

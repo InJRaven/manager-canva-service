@@ -125,28 +125,38 @@ def _is_active_pool_member(conn: sqlite3.Connection, pool: str, email: str) -> b
         return False
 
     try:
-        in_team = conn.execute(
+        has_synced_roster = conn.execute(
             """
             SELECT 1 FROM team_members tm
             JOIN teams t ON tm.team_id = t.id
-            WHERE t.pool = ? AND LOWER(TRIM(tm.email)) = LOWER(TRIM(?))
+            WHERE t.pool = ?
             LIMIT 1
             """,
-            (pool, email),
+            (pool,),
         ).fetchone()
-        if in_team is None:
-            # Member was removed from the team! Auto-heal stale invite row to 'closed'
-            conn.execute(
+        if has_synced_roster is not None:
+            in_team = conn.execute(
                 """
-                UPDATE invites
-                   SET status = 'closed',
-                       closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP),
-                       updated_at = CURRENT_TIMESTAMP
-                 WHERE pool = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?)) AND status = 'joined'
+                SELECT 1 FROM team_members tm
+                JOIN teams t ON tm.team_id = t.id
+                WHERE t.pool = ? AND LOWER(TRIM(tm.email)) = LOWER(TRIM(?))
+                LIMIT 1
                 """,
                 (pool, email),
-            )
-            return False
+            ).fetchone()
+            if in_team is None:
+                # Member was removed from the team! Auto-heal stale invite row to 'closed'
+                conn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'closed',
+                           closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP),
+                           updated_at = CURRENT_TIMESTAMP
+                     WHERE pool = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?)) AND status = 'joined'
+                    """,
+                    (pool, email),
+                )
+                return False
     except sqlite3.OperationalError:
         pass
 

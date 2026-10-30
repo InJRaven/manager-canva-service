@@ -310,3 +310,311 @@ def test_admin_ui_cookie_import_form_minimal(admin_client, conn):
     t2 = conn.execute("SELECT * FROM teams WHERE external_team_id = 'DETECTED_BRAND_100'").fetchone()
     assert t2 is not None
     assert t2["pool"] == "canva_default"
+
+
+def test_canva_membership_events_and_auto_join_date_backfill(conn, monkeypatch):
+    """Verify `findbrandmembershipevents` (`GET /_ajax/profile/memberships/events`)
+    parses historical `ADD` `changeDate` timestamps and automatically backfills
+    `joined_at` (clearing `is_initial = 0`) for all old and new team members.
+    """
+    import invite_lib
+    from admin_ui.app import _scan_and_cache_team
+
+    res = import_account_session(
+        conn,
+        label="owner_acc",
+        raw_cookie="CAZ=caz_1; __cuid=cuid_1",
+        owner_email="owner@example.com",
+        from_sheet=False,
+    )
+    acc_id = res["account_id"]
+
+    with write_txn(conn) as txn:
+        cur = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 sheet_enabled, ops_paused, health)
+            VALUES (?, 'B_TEST_BRAND', 'Test Brand', 'canva_default', 50, 1, 0, 'ok')
+            """,
+            (acc_id,),
+        )
+        team_id = cur.lastrowid
+
+        # Pre-seed an old member that was previously marked `is_initial = 1` with `joined_at = NULL`
+        txn.execute(
+            """
+            INSERT INTO team_members
+                (team_id, email, user_id, display_name, role, joined_at, first_seen_at, is_initial, updated_at)
+            VALUES (?, 'oldmember@example.com', 'U_OLD_00001', 'Old Member', 'B', NULL, ?, 1, ?)
+            """,
+            (team_id, NOW_ISO, NOW_ISO),
+        )
+
+    class _FakeResp:
+        def __init__(self, payload: dict, status_code: int = 200) -> None:
+            self.status_code = status_code
+            self.text = ")]}'\n" + json.dumps(payload)
+
+    def _fake_http(method, path, brand, cookies, *, canva_request, data=None, params=None):
+        if canva_request == "getbrandapi":
+            return _FakeResp(
+                {
+                    "brand": {
+                        "id": brand,
+                        "displayName": "VHPS Pro Team",
+                        "creationDate": 1704067200000,  # 2024-01-01T00:00:00+00:00
+                        "settings": {"R": 100},
+                        "memberCount": 3,
+                    }
+                }
+            )
+        if canva_request == "findbrandmembersv2":
+            return _FakeResp(
+                {
+                    "members": [
+                        {
+                            "user": {"id": "U_OWN_00001", "displayName": "Team Owner"},
+                            "email": "owner@example.com",
+                            "role": "A",
+                        },
+                        {
+                            "user": {"id": "U_OLD_00001", "displayName": "Old Member"},
+                            "email": "oldmember@example.com",
+                            "role": "B",
+                        },
+                        {
+                            "user": {"id": "U_REJ_00002", "displayName": "Rejoined Member"},
+                            "email": "rejoined@example.com",
+                            "role": "B",
+                        },
+                    ]
+                }
+            )
+        if canva_request == "findbrandmembershipevents":
+            return _FakeResp(
+                {
+                    "events": [
+                        # Old member joined on 2025-05-10T12:00:00Z (named protobuf keys)
+                        {
+                            "id": 101,
+                            "brand": brand,
+                            "user": "U_OLD_00001",
+                            "type": "ADD",
+                            "changeDate": 1746878400000,
+                        },
+                        # Rejoined member: earlier ADD, then REMOVE, then newer ADD (shortened keys)
+                        {
+                            "A": brand,
+                            "B": "U_REJ_00002",
+                            "C": "ADD",
+                            "D": 1740000000000,
+                            "E": 201,
+                        },
+                        {
+                            "A": brand,
+                            "B": "U_REJ_00002",
+                            "C": "REMOVE",
+                            "D": 1745000000000,
+                            "E": 202,
+                        },
+                        {
+                            "A": brand,
+                            "B": "U_REJ_00002",
+                            "C": "B",  # shortened enum for ADD
+                            "D": 1750000000000,
+                            "E": 203,
+                        },
+                    ]
+                }
+            )
+        if canva_request == "findbrandinvitationsv2":
+            return _FakeResp({"A": []})
+        raise AssertionError(f"Unexpected canva_request: {canva_request}")
+
+    monkeypatch.setattr(invite_lib, "_http", _fake_http)
+
+    team_row = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    roster = _scan_and_cache_team(conn, team_row)
+
+    by_email = {m["email"]: m for m in roster["members"]}
+    assert by_email["oldmember@example.com"]["joined_at"] == "2025-05-10T12:00:00+00:00"
+    assert by_email["oldmember@example.com"]["is_initial"] == 0
+
+    # Latest ADD event (1750000000000 -> 2025-06-15T15:06:40+00:00) wins over older ADD
+    assert by_email["rejoined@example.com"]["joined_at"] == "2025-06-15T15:06:40+00:00"
+    assert by_email["rejoined@example.com"]["is_initial"] == 0
+
+    # Owner without explicit ADD event falls back to brand creationDate (2024-01-01T00:00:00+00:00)
+    assert by_email["owner@example.com"]["joined_at"] == "2024-01-01T00:00:00+00:00"
+    assert by_email["owner@example.com"]["is_initial"] == 0
+
+    # Verify DB persistence in team_members
+    db_rows = {
+        r["email"]: dict(r)
+        for r in conn.execute("SELECT * FROM team_members WHERE team_id = ?", (team_id,)).fetchall()
+    }
+    assert db_rows["oldmember@example.com"]["joined_at"] == "2025-05-10T12:00:00+00:00"
+    assert db_rows["oldmember@example.com"]["is_initial"] == 0
+    assert db_rows["rejoined@example.com"]["joined_at"] == "2025-06-15T15:06:40+00:00"
+    assert db_rows["owner@example.com"]["joined_at"] == "2024-01-01T00:00:00+00:00"
+
+
+def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch):
+    """Verify `POST /admin/teams/{team_id}/members/remove` calls Canva's
+    `updatebrandmembers` (`POST /_ajax/profile/brands/members` with `{"brand": ..., "remove": [uid]}`),
+    removes the member from `team_members`, cancels the matching `joined` invite,
+    releases the `order_reservations` hold, and records an `audit` log.
+    """
+    import invite_lib
+    from admin_ui.app import _scan_and_cache_team
+
+    res = import_account_session(
+        conn,
+        label="owner_acc_rem",
+        raw_cookie="CAZ=caz_1; __cuid=cuid_1",
+        owner_email="owner@example.com",
+        from_sheet=False,
+    )
+    acc_id = res["account_id"]
+
+    with write_txn(conn) as txn:
+        cur = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 members_count, pending_count, sheet_enabled, ops_paused, health, profile_synced_at)
+            VALUES (?, 'B_REM_BRAND', 'Remove Test Brand', 'canva_default', 10, 2, 0, 1, 0, 'ok', ?)
+            """,
+            (acc_id, NOW_ISO),
+        )
+        team_id = cur.lastrowid
+
+        txn.execute(
+            """
+            INSERT INTO order_reservations
+                (order_code, pool, team_id, hold_state, hold_reason, service_accepted_at, accepted_revision, fulfilled_at)
+            VALUES ('ORD-REM-1', 'canva_default', ?, 'fulfilled', 'active', ?, 1, ?)
+            """,
+            (team_id, NOW_ISO, NOW_ISO),
+        )
+        txn.execute(
+            """
+            INSERT INTO invites
+                (order_code, attempt, invite_round, email, pool, team_id, status, joined_at)
+            VALUES ('ORD-REM-1', 1, 1, 'target@example.com', 'canva_default', ?, 'joined', ?)
+            """,
+            (team_id, NOW_ISO),
+        )
+
+    live_members = [
+        {
+            "user": {"id": "U_OWN_00001", "displayName": "Team Owner"},
+            "email": "owner@example.com",
+            "role": "A",
+        },
+        {
+            "user": {"id": "U_TGT_99999", "displayName": "Target Member"},
+            "email": "target@example.com",
+            "role": "B",
+        },
+    ]
+    recorded_update_calls: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, payload: dict, status_code: int = 200) -> None:
+            self.status_code = status_code
+            self.text = ")]}'\n" + json.dumps(payload)
+
+    def _fake_http(method, path, brand, cookies, *, canva_request, data=None, params=None):
+        if canva_request == "getbrandapi":
+            return _FakeResp(
+                {
+                    "brand": {
+                        "id": brand,
+                        "displayName": "Remove Test Brand",
+                        "creationDate": 1704067200000,
+                        "settings": {"R": 10},
+                        "memberCount": len(live_members),
+                    }
+                }
+            )
+        if canva_request == "findbrandmembersv2":
+            return _FakeResp({"members": list(live_members)})
+        if canva_request == "findbrandmembershipevents":
+            return _FakeResp(
+                {
+                    "events": [
+                        {
+                            "brand": brand,
+                            "user": "U_TGT_99999",
+                            "type": "ADD",
+                            "changeDate": 1746878400000,
+                        }
+                    ]
+                }
+            )
+        if canva_request == "findbrandinvitationsv2":
+            return _FakeResp({"A": []})
+        if canva_request == "updatebrandmembers":
+            assert method == "POST"
+            assert path == "profile/brands/members"
+            body_json = json.loads(data)
+            recorded_update_calls.append(body_json)
+            for uid in body_json.get("remove") or []:
+                live_members[:] = [
+                    m for m in live_members if (m.get("user") or {}).get("id") != uid
+                ]
+            return _FakeResp({"type": "SUCCESS"}, status_code=200)
+        raise AssertionError(f"Unexpected canva_request: {canva_request}")
+
+    monkeypatch.setattr(invite_lib, "_http", _fake_http)
+
+    # Initial scan populates team_members with both owner and target@example.com
+    t_row = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    _scan_and_cache_team(conn, t_row)
+    assert (
+        conn.execute("SELECT COUNT(*) FROM team_members WHERE team_id = ?", (team_id,)).fetchone()[0]
+        == 2
+    )
+
+    # Call Admin API to remove member by email (resolved to U_TGT_99999 automatically)
+    resp = admin_client.post(
+        f"/admin/teams/{team_id}/members/remove",
+        json={"email": "target@example.com"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["removed_user_id"] == "U_TGT_99999"
+    assert body["removed_email"] == "target@example.com"
+    assert body["affected_orders"] == ["ORD-REM-1"]
+    assert body["members_count"] == 1
+    assert body["free_seats"] == 9
+
+    assert recorded_update_calls == [{"brand": "B_REM_BRAND", "remove": ["U_TGT_99999"]}]
+
+    # Verify DB state updated cleanly
+    rem_tm = conn.execute(
+        "SELECT * FROM team_members WHERE team_id = ? AND email = 'target@example.com'",
+        (team_id,),
+    ).fetchone()
+    assert rem_tm is None
+
+    inv_after = conn.execute(
+        "SELECT status, last_error FROM invites WHERE order_code = 'ORD-REM-1'"
+    ).fetchone()
+    assert inv_after["status"] == "cancelled"
+    assert inv_after["last_error"] == "removed_from_team"
+
+    res_after = conn.execute(
+        "SELECT hold_state, release_reason FROM order_reservations WHERE order_code = 'ORD-REM-1'"
+    ).fetchone()
+    assert res_after["hold_state"] == "released"
+    assert res_after["release_reason"] == "member_removed"
+
+    audit_row = conn.execute(
+        "SELECT * FROM audit WHERE team_id = ? AND kind = 'member_removed'",
+        (team_id,),
+    ).fetchone()
+    assert audit_row is not None

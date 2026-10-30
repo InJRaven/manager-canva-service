@@ -11,7 +11,8 @@ Supports both:
     over plain HTTP (`curl_cffi`, Chrome TLS impersonation).
   - Browser-assisted P0 flow (`create`): browser mints the anti-bot token block,
     intercept + abort so the browser never spends it, then replay over HTTP.
-  - Plain-HTTP management ops (`brand_info`, `members`, `pending`, `delete`, `update_role`).
+  - Plain-HTTP management ops (`brand_info`, `members`, `membership_events`,
+    `member_join_dates`, `pending`, `delete`, `update_role`).
 
 Roles: "B" = Team member, "C" = Team brand designer.
 """
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from curl_cffi import requests as cffi
@@ -114,28 +116,167 @@ def _unwrap(text):
     return json.loads(text[i:]) if i != -1 else None
 
 
+def _epoch_ms_to_iso(val):
+    """Convert an epoch-milliseconds timestamp (`changeDate` / `creationDate`) to UTC ISO-8601."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, str) and ("-" in val or "T" in val):
+        return val
+    try:
+        ms = int(val)
+        if ms <= 0:
+            return None
+        return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc).isoformat()
+    except (ValueError, TypeError, OSError):
+        return None
+
+
 # --- plain-HTTP ops (no browser token needed) ------------------------------
 
 def brand_info(brand, cookies):
-    """Fetch brand metadata (`displayName`, `maxCapacity` in `settings.R`, `memberCount`) via `GET /_ajax/profile/brands/{brand}`."""
+    """Fetch brand metadata (`displayName`, `maxCapacity` in `settings.R`, `memberCount`, `creationDate`) via `GET /_ajax/profile/brands/{brand}`."""
     r = _http(
         "GET", f"profile/brands/{brand}", brand, cookies,
         canva_request="getbrandapi",
         params=[("v2", "true"), ("projection", "SETTINGS_2"), ("projection", "MEMBER_COUNT")],
     )
     data = _unwrap(r.text) or {}
-    b = data.get("brand") or {}
+    b = data.get("brand") or data.get("A") or {}
     settings = b.get("settings") or {}
+    creation_raw = b.get("creationDate") if b.get("creationDate") is not None else b.get("B")
     return {
-        "brand_id": b.get("id") or brand,
-        "display_name": b.get("displayName"),
+        "brand_id": b.get("id") or b.get("A") or brand,
+        "display_name": b.get("displayName") or b.get("D"),
         "max_capacity": settings.get("R"),
         "member_count": b.get("memberCount"),
+        "creation_date": _epoch_ms_to_iso(creation_raw),
     }
 
 
-def members(brand, cookies):
-    """Fetch all active members of `brand` via `GET /_ajax/profile/v2/brands/{brand}/members`."""
+_EVENT_TYPE_MAP = {
+    "ADD": "ADD",
+    "B": "ADD",
+    1: "ADD",
+    "REMOVE": "REMOVE",
+    "C": "REMOVE",
+    2: "REMOVE",
+    "LOCK": "LOCK",
+    "D": "LOCK",
+    3: "LOCK",
+    "UNLOCK": "UNLOCK",
+    "E": "UNLOCK",
+    4: "UNLOCK",
+}
+
+
+def membership_events(brand, cookies, *, user_id=None, max_pages=20):
+    """Fetch historical brand membership change events (`IOb` / `__c.fvu`) via
+    `GET /_ajax/profile/memberships/events` (`canva_request="findbrandmembershipevents"`).
+
+    Each event contains:
+      - `id` (field 5 / `E`): monotonic event ID
+      - `brand` (field 1 / `A`): brand ID (`B...`)
+      - `user_id` (field 2 / `B`): Canva user ID (`U...`)
+      - `type` (field 3 / `C`): `"ADD"` | `"REMOVE"` | `"LOCK"` | `"UNLOCK"`
+      - `change_date_ms` (field 4 / `D` / `changeDate`): epoch milliseconds
+      - `joined_at`: UTC ISO-8601 string converted from `change_date_ms`
+    """
+    events = []
+    continuation = None
+    for _ in range(max_pages):
+        params = {"brand": brand, "limit": "100"}
+        if user_id:
+            params["user"] = user_id
+        if continuation:
+            params["continuation"] = continuation
+        r = _http(
+            "GET",
+            "profile/memberships/events",
+            brand,
+            cookies,
+            canva_request="findbrandmembershipevents",
+            params=params,
+        )
+        if getattr(r, "status_code", 200) != 200:
+            break
+        data = _unwrap(r.text) or {}
+        raw_events = (
+            data.get("events")
+            if isinstance(data.get("events"), list)
+            else (data.get("A") if isinstance(data.get("A"), list) else [])
+        )
+        for ev in raw_events:
+            if not isinstance(ev, dict):
+                continue
+            ev_user = ev.get("user") or ev.get("B")
+            raw_type = ev.get("type") if ev.get("type") is not None else ev.get("C")
+            norm_type = _EVENT_TYPE_MAP.get(raw_type, str(raw_type or ""))
+            change_ms = ev.get("changeDate") if ev.get("changeDate") is not None else ev.get("D")
+            ev_id = ev.get("id") if ev.get("id") is not None else ev.get("E")
+            try:
+                change_ms_int = int(change_ms) if change_ms is not None else None
+            except (ValueError, TypeError):
+                change_ms_int = None
+            try:
+                ev_id_int = int(ev_id) if ev_id is not None else 0
+            except (ValueError, TypeError):
+                ev_id_int = 0
+            events.append({
+                "id": ev_id_int,
+                "brand": ev.get("brand") or ev.get("A") or brand,
+                "user_id": ev_user,
+                "type": norm_type,
+                "change_date_ms": change_ms_int,
+                "joined_at": _epoch_ms_to_iso(change_ms_int if change_ms_int is not None else change_ms),
+            })
+        continuation = data.get("continuation") or data.get("B")
+        if not continuation:
+            break
+    return events
+
+
+def member_join_dates(brand, cookies, *, members_list=None):
+    """Resolve `{user_id: joined_at_iso}` for brand members from `findbrandmembershipevents`.
+
+    For each `user_id`, picks the latest `ADD` event (`max(change_date_ms, id)`).
+    If `members_list` is provided and any member's `user_id` is still missing after
+    scanning the brand-level event stream, queries `membership_events(brand, cookies, user_id=uid)`
+    directly for that user.
+    """
+    best_by_user = {}  # user_id -> (change_date_ms, ev_id, joined_at_iso)
+
+    def _ingest(ev_list):
+        for ev in ev_list:
+            if ev.get("type") != "ADD":
+                continue
+            uid = ev.get("user_id")
+            iso_val = ev.get("joined_at")
+            if not uid or not iso_val:
+                continue
+            ms = ev.get("change_date_ms") or 0
+            eid = ev.get("id") or 0
+            prev = best_by_user.get(uid)
+            if prev is None or (ms, eid) >= (prev[0], prev[1]):
+                best_by_user[uid] = (ms, eid, iso_val)
+
+    _ingest(membership_events(brand, cookies))
+
+    if members_list:
+        missing_uids = [
+            m.get("user_id")
+            for m in members_list
+            if isinstance(m, dict) and m.get("user_id") and m.get("user_id") not in best_by_user
+        ]
+        for uid in missing_uids:
+            _ingest(membership_events(brand, cookies, user_id=uid, max_pages=2))
+
+    return {uid: val[2] for uid, val in best_by_user.items()}
+
+
+def members(brand, cookies, *, include_join_dates=True):
+    """Fetch all active members of `brand` via `GET /_ajax/profile/v2/brands/{brand}/members`
+    and enrich each member with historical `joined_at` from `findbrandmembershipevents`.
+    """
     all_members = []
     continuation = None
     for _ in range(20):
@@ -148,18 +289,35 @@ def members(brand, cookies):
             params=params,
         )
         data = _unwrap(r.text) or {}
-        for m in data.get("members", []):
-            user = m.get("user") or {}
-            email = m.get("email") or user.get("email")
+        raw_members = (
+            data.get("members")
+            if isinstance(data.get("members"), list)
+            else (data.get("A") if isinstance(data.get("A"), list) else [])
+        )
+        for m in raw_members:
+            user = m.get("user") or m.get("A") or {}
+            email = m.get("email") or m.get("B") or user.get("email") or user.get("K")
             all_members.append({
                 "email": email,
-                "role": m.get("role"),
-                "user_id": user.get("id"),
-                "display_name": user.get("displayName"),
+                "role": m.get("role") or m.get("D"),
+                "user_id": user.get("id") or user.get("A"),
+                "display_name": user.get("displayName") or user.get("D"),
+                "joined_at": _epoch_ms_to_iso(m.get("joined_at")),
             })
-        continuation = data.get("continuation")
+        continuation = data.get("continuation") or data.get("B")
         if not continuation:
             break
+
+    if include_join_dates and all_members:
+        try:
+            join_map = member_join_dates(brand, cookies, members_list=all_members)
+        except Exception:
+            join_map = {}
+        for m in all_members:
+            uid = m.get("user_id")
+            if uid and uid in join_map and not m.get("joined_at"):
+                m["joined_at"] = join_map[uid]
+
     return all_members
 
 
@@ -191,6 +349,40 @@ def update_role(brand, email, role, cookies):
         data=json.dumps({"A": brand, "B": [{"A": email, "B": role}]}),
     )
     return r.status_code
+
+
+def remove_member(brand, cookies, *, user_id=None, email=None):
+    """Remove an existing member from `brand` via `POST /_ajax/profile/brands/members`
+    (`canva_request="updatebrandmembers"`, protobuf schema `__c.Ylw`).
+
+    Accepts either `user_id` (`U...`) directly or `email` (which resolves `user_id`
+    from `members(brand, cookies, include_join_dates=False)`).
+    Returns `(status_code, parsed_body)`.
+    """
+    target_uid = (user_id or "").strip()
+    if not target_uid and email:
+        norm_email = email.strip().lower()
+        for m in members(brand, cookies, include_join_dates=False):
+            if (m.get("email") or "").strip().lower() == norm_email and m.get("user_id"):
+                target_uid = str(m["user_id"]).strip()
+                break
+    if not target_uid:
+        return 404, {"error": "member_not_found"}
+
+    payload = {
+        "brand": brand,
+        "remove": [target_uid],
+    }
+    r = _http(
+        "POST",
+        "profile/brands/members",
+        brand,
+        cookies,
+        canva_request="updatebrandmembers",
+        data=json.dumps(payload, separators=(",", ":")),
+    )
+    parsed = _unwrap(r.text) or {}
+    return r.status_code, parsed
 
 
 # --- I-token acquisition (Remote HTTP Microservice OR Unauthenticated CDP) --

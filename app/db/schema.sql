@@ -253,3 +253,22 @@ CREATE TABLE IF NOT EXISTS api_nonces (
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS event_cursor (id INTEGER PRIMARY KEY CHECK(id=1), bot_ack_seq INTEGER NOT NULL DEFAULT 0);
 INSERT OR IGNORE INTO event_cursor(id, bot_ack_seq) VALUES (1, 0);
+
+
+-- ---------------------------------------------------------------------
+-- team_members: persistent per-team roster & historical join timestamps
+-- populated from Canva's findbrandmembersv2 + findbrandmembershipevents.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id INTEGER NOT NULL,
+  email TEXT NOT NULL,
+  user_id TEXT,
+  display_name TEXT,
+  role TEXT,
+  joined_at TEXT,
+  first_seen_at TEXT,
+  is_initial INTEGER DEFAULT 0,
+  order_code TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (team_id, email)
+);

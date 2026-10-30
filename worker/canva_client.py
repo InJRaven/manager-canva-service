@@ -16,7 +16,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "tools") not in sys.path:
@@ -32,6 +32,9 @@ class TeamSnapshot:
     capacity_detected: int | None = None
     team_name: str | None = None
     health: str = "ok"
+    member_join_dates: dict[str, str] = field(default_factory=dict)
+    member_details: list[dict[str, Any]] = field(default_factory=list)
+    brand_creation_date: str | None = None
 
 
 @dataclass
@@ -51,6 +54,15 @@ class CanvaClientProtocol(Protocol):
 
     def delete_invite(self, brand: str, email: str, cookies: dict[str, str]) -> bool: ...
 
+    def remove_member(
+        self,
+        brand: str,
+        cookies: dict[str, str],
+        *,
+        user_id: str | None = None,
+        email: str | None = None,
+    ) -> bool: ...
+
 
 class HttpCanvaClient:
     """Production pure-HTTP Canva client backed by `tools/invite_lib.py`."""
@@ -58,11 +70,24 @@ class HttpCanvaClient:
     def scan_team(self, brand: str, cookies: dict[str, str]) -> TeamSnapshot:
         info = invite_lib.brand_info(brand, cookies)
         member_items = invite_lib.members(brand, cookies)
-        member_emails = [
-            (item.get("email") or "").strip().lower()
-            for item in member_items
-            if item.get("email")
-        ]
+        brand_created = info.get("creation_date")
+
+        member_emails: list[str] = []
+        member_join_dates: dict[str, str] = {}
+        for item in member_items:
+            raw_email = (item.get("email") or "").strip().lower()
+            if not raw_email:
+                continue
+            member_emails.append(raw_email)
+            j_at = item.get("joined_at")
+            if not j_at and brand_created:
+                role_upper = str(item.get("role") or "").upper()
+                if role_upper in ("A", "ADMIN", "OWNER"):
+                    j_at = brand_created
+                    item["joined_at"] = j_at
+            if j_at:
+                member_join_dates[raw_email] = str(j_at)
+
         pending_items = invite_lib.pending(brand, cookies)
         pending_emails = [
             (item.get("email") or "").strip().lower()
@@ -76,6 +101,9 @@ class HttpCanvaClient:
             capacity_detected=int(cap) if isinstance(cap, int) and cap > 0 else None,
             team_name=info.get("display_name"),
             health="ok",
+            member_join_dates=member_join_dates,
+            member_details=member_items,
+            brand_creation_date=brand_created,
         )
 
     def create_invite(
@@ -93,6 +121,19 @@ class HttpCanvaClient:
         status = invite_lib.delete(brand, email, cookies)
         return status == 200
 
+    def remove_member(
+        self,
+        brand: str,
+        cookies: dict[str, str],
+        *,
+        user_id: str | None = None,
+        email: str | None = None,
+    ) -> bool:
+        status, body = invite_lib.remove_member(
+            brand, cookies, user_id=user_id, email=email
+        )
+        return status == 200 and (not isinstance(body, dict) or body.get("type") != "ERROR")
+
 
 class FakeCanvaClient:
     """Stateful fake Canva backend for unit, integration, and chaos tests (plan v7 §13.2)."""
@@ -102,6 +143,7 @@ class FakeCanvaClient:
         self.fail_next_create: str | None = None
         self.create_calls: list[tuple[str, str, str]] = []
         self.delete_calls: list[tuple[str, str]] = []
+        self.remove_member_calls: list[tuple[str, str | None, str | None]] = []
 
     def ensure_team(
         self,
@@ -110,6 +152,7 @@ class FakeCanvaClient:
         members: list[str] | None = None,
         pending: list[str] | None = None,
         capacity: int = 5,
+        member_join_dates: dict[str, str] | None = None,
     ) -> TeamSnapshot:
         if brand not in self.teams:
             self.teams[brand] = TeamSnapshot(
@@ -117,6 +160,9 @@ class FakeCanvaClient:
                 pending=[p.strip().lower() for p in (pending or [])],
                 capacity_detected=capacity,
                 health="ok",
+                member_join_dates={
+                    k.strip().lower(): v for k, v in (member_join_dates or {}).items()
+                },
             )
         return self.teams[brand]
 
@@ -126,7 +172,11 @@ class FakeCanvaClient:
             members=list(snap.members),
             pending=list(snap.pending),
             capacity_detected=snap.capacity_detected,
+            team_name=snap.team_name,
             health=snap.health,
+            member_join_dates=dict(snap.member_join_dates),
+            member_details=list(snap.member_details),
+            brand_creation_date=snap.brand_creation_date,
         )
 
     def create_invite(
@@ -152,7 +202,38 @@ class FakeCanvaClient:
             snap.pending.remove(norm)
         return True
 
-    def simulate_join(self, brand: str, email: str) -> None:
+    def remove_member(
+        self,
+        brand: str,
+        cookies: dict[str, str],
+        *,
+        user_id: str | None = None,
+        email: str | None = None,
+    ) -> bool:
+        norm_email = email.strip().lower() if email else None
+        self.remove_member_calls.append((brand, user_id, norm_email))
+        snap = self.ensure_team(brand)
+        if norm_email and norm_email in snap.members:
+            snap.members.remove(norm_email)
+            snap.member_join_dates.pop(norm_email, None)
+            snap.member_details = [
+                d
+                for d in snap.member_details
+                if (d.get("email") or "").strip().lower() != norm_email
+            ]
+            return True
+        if user_id:
+            for d in list(snap.member_details):
+                if d.get("user_id") == user_id:
+                    em = (d.get("email") or "").strip().lower()
+                    if em in snap.members:
+                        snap.members.remove(em)
+                    snap.member_join_dates.pop(em, None)
+                    snap.member_details.remove(d)
+                    return True
+        return False
+
+    def simulate_join(self, brand: str, email: str, *, joined_at: str | None = None) -> None:
         """Simulate a customer accepting the Canva invitation."""
         norm = email.strip().lower()
         snap = self.ensure_team(brand)
@@ -160,12 +241,18 @@ class FakeCanvaClient:
             snap.pending.remove(norm)
         if norm not in snap.members:
             snap.members.append(norm)
+        if joined_at:
+            snap.member_join_dates[norm] = joined_at
 
-    def simulate_external_member_add(self, brand: str, email: str) -> None:
+    def simulate_external_member_add(
+        self, brand: str, email: str, *, joined_at: str | None = None
+    ) -> None:
         norm = email.strip().lower()
         snap = self.ensure_team(brand)
         if norm not in snap.members:
             snap.members.append(norm)
+        if joined_at:
+            snap.member_join_dates[norm] = joined_at
 
     def simulate_external_member_remove(self, brand: str, email: str) -> None:
         norm = email.strip().lower()
@@ -178,4 +265,3 @@ class FakeCanvaClient:
         snap = self.ensure_team(brand)
         if norm in snap.pending:
             snap.pending.remove(norm)
-
