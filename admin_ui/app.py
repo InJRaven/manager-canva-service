@@ -113,23 +113,26 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
 
     # 2. Auto-reconcile open invites that are now in member_emails
     open_invites = conn.execute(
-        "SELECT * FROM invites WHERE status != 'joined' AND status != 'cancelled'",
+        "SELECT * FROM invites WHERE status IN ('queued', 'inviting', 'invited', 'revoking', 'vanished')",
     ).fetchall()
     for o_inv in open_invites:
         o_email = o_inv["email"].strip().lower()
         if o_email in member_emails:
-            with write_txn(conn) as txn:
-                txn.execute(
-                    """
-                    UPDATE invites
-                       SET status = 'joined',
-                           joined_at = COALESCE(joined_at, ?),
-                           updated_at = ?
-                     WHERE id = ?
-                    """,
-                    (now_iso, now_iso, o_inv["id"]),
-                )
-            fulfill_hold(conn, o_inv["order_code"])
+            try:
+                with write_txn(conn) as txn:
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'joined',
+                               joined_at = COALESCE(joined_at, ?),
+                               updated_at = ?
+                         WHERE id = ?
+                        """,
+                        (now_iso, now_iso, o_inv["id"]),
+                    )
+                fulfill_hold(conn, o_inv["order_code"])
+            except Exception as e:
+                logger.warning("Auto-reconcile invite exception for %s: %s", o_inv["id"], e)
 
     # 3. Synchronize team_members persistent history
     existing_rows = conn.execute(
@@ -643,7 +646,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
         setRosterModal({ open: true, team, members: [], loading: true });
         setRosterSearch('');
         try {
-          const res = await fetch(`/admin/teams/${team.id}/roster`).then(r => r.json());
+          const res = await fetch(`/admin/teams/${team.id}/roster?scan=true`).then(r => r.json());
           setRosterModal(prev => ({ ...prev, members: res.members || [], loading: false }));
         } catch (err) {
           addToast('Lỗi tải thành viên: ' + err.message, 'error');
@@ -3468,12 +3471,30 @@ def create_admin_app() -> FastAPI:
     @admin.get("/admin/teams/{team_id}/members")
     async def get_team_roster(
         team_id: int,
+        scan: bool = Query(default=False),
         conn: sqlite3.Connection = Depends(get_db),
     ) -> dict:
         """Return full member roster and free seat metrics for a team."""
         t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
         if t is None:
             raise HTTPException(status_code=404, detail="team_not_found")
+
+        # If scan requested or cache empty, scan live
+        if scan and t["external_team_id"]:
+            try:
+                roster = _scan_and_cache_team(conn, t)
+                t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+                return {
+                    "ok": True,
+                    "team_id": team_id,
+                    "team_name": t_after["team_name"],
+                    "free_seats": team_free_seats(conn, t_after),
+                    "members": roster.get("members", []),
+                    "pending": roster.get("pending", []),
+                    "synced_at": roster.get("synced_at"),
+                }
+            except Exception as e:
+                logger.warning("Live scan error for roster: %s", e)
 
         # 1. In-memory cache
         roster = _TEAM_ROSTER_CACHE.get(team_id)
