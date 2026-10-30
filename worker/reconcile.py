@@ -112,7 +112,7 @@ def sync_team_members_in_txn(
             inv_row
             and inv_row["status"] == "joined"
             and canva_j_at
-            and inv_row["joined_at"] != canva_j_at
+            and (not inv_row["joined_at"] or str(canva_j_at) < str(inv_row["joined_at"]))
         ):
             txn.execute(
                 "UPDATE invites SET joined_at = ?, updated_at = ? WHERE id = ?",
@@ -121,12 +121,15 @@ def sync_team_members_in_txn(
 
         if m_email in existing_map:
             rec = existing_map[m_email]
-            j_at = (
-                canva_j_at
-                or rec.get("joined_at")
-                or inv_j_at
-                or (now_iso if (inv_row and inv_row["status"] == "joined") else None)
-            )
+            prev_j_at = rec.get("joined_at") or inv_j_at
+            if canva_j_at and prev_j_at:
+                j_at = canva_j_at if str(canva_j_at) <= str(prev_j_at) else prev_j_at
+            else:
+                j_at = (
+                    canva_j_at
+                    or prev_j_at
+                    or (now_iso if (inv_row and inv_row["status"] == "joined") else None)
+                )
             final_oc = oc or rec.get("order_code")
             init_flag = 0 if j_at else rec.get("is_initial", 0)
             txn.execute(
@@ -165,7 +168,7 @@ def sync_team_members_in_txn(
                 j_at = now_iso
                 init_flag = 0
             elif is_first_scan:
-                j_at = None
+                j_at = now_iso
                 init_flag = 1
             else:
                 j_at = now_iso

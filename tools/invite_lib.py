@@ -174,6 +174,132 @@ _EVENT_TYPE_MAP = {
 _EVENTS_FORBIDDEN_BRANDS: set[str] = set()
 
 
+def _parse_membership_event_items(raw_events, default_brand):
+    parsed = []
+    for ev in raw_events:
+        if not isinstance(ev, dict):
+            continue
+        ev_user = ev.get("user") or ev.get("B")
+        raw_type = ev.get("type") if ev.get("type") is not None else ev.get("C")
+        norm_type = _EVENT_TYPE_MAP.get(raw_type, str(raw_type or ""))
+        change_ms = ev.get("changeDate") if ev.get("changeDate") is not None else ev.get("D")
+        ev_id = ev.get("id") if ev.get("id") is not None else ev.get("E")
+        try:
+            change_ms_int = int(change_ms) if change_ms is not None else None
+        except (ValueError, TypeError):
+            change_ms_int = None
+        try:
+            ev_id_int = int(ev_id) if ev_id is not None else 0
+        except (ValueError, TypeError):
+            ev_id_int = 0
+        parsed.append({
+            "id": ev_id_int,
+            "brand": ev.get("brand") or ev.get("A") or default_brand,
+            "user_id": ev_user,
+            "type": norm_type,
+            "change_date_ms": change_ms_int,
+            "joined_at": _epoch_ms_to_iso(change_ms_int if change_ms_int is not None else change_ms),
+        })
+    return parsed
+
+
+def _self_membership_events(brand, cookies):
+    """Fetch membership events for the logged-in user (`?user={self_uid}`, without `brand` param).
+
+    On standard Canva Pro teams, `GET /_ajax/profile/memberships/events?brand=...` returns 403,
+    whereas `GET /_ajax/profile/memberships/events?user={self_uid}&limit=100` returns 200 OK
+    with all `ADD` / `REMOVE` events of the authenticated user across brands.
+    """
+    self_uid = _extract_canva_user_id(cookies)
+    if not self_uid:
+        return []
+    r = _http(
+        "GET",
+        "profile/memberships/events",
+        brand,
+        cookies,
+        canva_request="findbrandmembershipevents",
+        params={"user": self_uid, "limit": "100"},
+    )
+    if getattr(r, "status_code", 200) != 200:
+        return []
+    data = _unwrap(r.text) or {}
+    raw_events = (
+        data.get("events")
+        if isinstance(data.get("events"), list)
+        else (data.get("A") if isinstance(data.get("A"), list) else [])
+    )
+    all_evs = _parse_membership_event_items(raw_events, brand)
+    return [ev for ev in all_evs if ev.get("brand") == brand]
+
+
+def brand_user_report_dates(brand, cookies, *, max_pages=10):
+    """Fetch per-member timestamps (`E` / `Pbk`) from `GET /_ajax/brandreport/v2/branduserreport`
+    (`canva_request="getuserreportv2"`). Works on standard Canva Pro teams where brand-wide
+    `findbrandmembershipevents` returns 403.
+    """
+    end_ms = (int(time.time()) // 86400) * 86400000
+    start_ms = end_ms - 30 * 86400000
+    try:
+        r_min = _http(
+            "GET",
+            "brandreport/v2/minimumdate",
+            brand,
+            cookies,
+            canva_request="getminimumdatev2",
+            params={"brand": brand},
+        )
+        if getattr(r_min, "status_code", 200) == 200:
+            min_data = _unwrap(r_min.text) or {}
+            cand = min_data.get("B") or min_data.get("QEq")
+            if isinstance(cand, int) and 0 < cand <= end_ms:
+                start_ms = cand
+    except Exception:
+        pass
+
+    result = {}
+    continuation = None
+    for _ in range(max_pages):
+        params = {
+            "brandId": brand,
+            "startTimestamp": str(start_ms),
+            "endTimestamp": str(end_ms),
+            "orderDirection": "B",
+            "orderBy": "B",
+            "limit": "100",
+        }
+        if continuation:
+            params["continuation"] = continuation
+        r = _http(
+            "GET",
+            "brandreport/v2/branduserreport",
+            brand,
+            cookies,
+            canva_request="getuserreportv2",
+            params=params,
+        )
+        if getattr(r, "status_code", 200) != 200:
+            break
+        data = _unwrap(r.text) or {}
+        rows = (
+            data.get("A")
+            if isinstance(data.get("A"), list)
+            else (data.get("X5r") if isinstance(data.get("X5r"), list) else [])
+        )
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            uid = row.get("A") or row.get("userId")
+            ts_ms = row.get("E") if row.get("E") is not None else row.get("Pbk")
+            iso_val = _epoch_ms_to_iso(ts_ms)
+            if uid and iso_val:
+                result[uid] = iso_val
+        continuation = data.get("B") or data.get("continuation")
+        if not continuation:
+            break
+    return result
+
+
 def membership_events(brand, cookies, *, user_id=None, max_pages=20):
     """Fetch historical brand membership change events (`IOb` / `__c.fvu`) via
     `GET /_ajax/profile/memberships/events` (`canva_request="findbrandmembershipevents"`).
@@ -208,30 +334,7 @@ def membership_events(brand, cookies, *, user_id=None, max_pages=20):
             if isinstance(data.get("events"), list)
             else (data.get("A") if isinstance(data.get("A"), list) else [])
         )
-        for ev in raw_events:
-            if not isinstance(ev, dict):
-                continue
-            ev_user = ev.get("user") or ev.get("B")
-            raw_type = ev.get("type") if ev.get("type") is not None else ev.get("C")
-            norm_type = _EVENT_TYPE_MAP.get(raw_type, str(raw_type or ""))
-            change_ms = ev.get("changeDate") if ev.get("changeDate") is not None else ev.get("D")
-            ev_id = ev.get("id") if ev.get("id") is not None else ev.get("E")
-            try:
-                change_ms_int = int(change_ms) if change_ms is not None else None
-            except (ValueError, TypeError):
-                change_ms_int = None
-            try:
-                ev_id_int = int(ev_id) if ev_id is not None else 0
-            except (ValueError, TypeError):
-                ev_id_int = 0
-            events.append({
-                "id": ev_id_int,
-                "brand": ev.get("brand") or ev.get("A") or brand,
-                "user_id": ev_user,
-                "type": norm_type,
-                "change_date_ms": change_ms_int,
-                "joined_at": _epoch_ms_to_iso(change_ms_int if change_ms_int is not None else change_ms),
-            })
+        events.extend(_parse_membership_event_items(raw_events, brand))
         continuation = data.get("continuation") or data.get("B")
         if not continuation:
             break
@@ -239,9 +342,10 @@ def membership_events(brand, cookies, *, user_id=None, max_pages=20):
 
 
 def member_join_dates(brand, cookies, *, members_list=None):
-    """Resolve `{user_id: joined_at_iso}` for brand members from `findbrandmembershipevents`."""
-    if brand in _EVENTS_FORBIDDEN_BRANDS:
-        return {}
+    """Resolve `{user_id: joined_at_iso}` for brand members from `findbrandmembershipevents`,
+    with automatic fallback to self membership events + `branduserreport` (`getuserreportv2`)
+    on Canva Pro teams where brand-wide `findbrandmembershipevents` returns 403.
+    """
     best_by_user = {}  # user_id -> (change_date_ms, ev_id, joined_at_iso)
 
     def _ingest(ev_list):
@@ -272,6 +376,26 @@ def member_join_dates(brand, cookies, *, members_list=None):
                 if brand in _EVENTS_FORBIDDEN_BRANDS:
                     break
                 _ingest(membership_events(brand, cookies, user_id=uid, max_pages=2))
+
+    if brand in _EVENTS_FORBIDDEN_BRANDS:
+        try:
+            _ingest(_self_membership_events(brand, cookies))
+        except Exception:
+            pass
+        try:
+            owner_uids = {
+                m.get("user_id")
+                for m in (members_list or [])
+                if isinstance(m, dict)
+                and m.get("user_id")
+                and str(m.get("role") or "").upper() in ("A", "OWNER")
+            }
+            report_dates = brand_user_report_dates(brand, cookies)
+            for uid, iso_val in report_dates.items():
+                if uid not in best_by_user and uid not in owner_uids and iso_val:
+                    best_by_user[uid] = (0, 0, iso_val)
+        except Exception:
+            pass
 
     return {uid: val[2] for uid, val in best_by_user.items()}
 

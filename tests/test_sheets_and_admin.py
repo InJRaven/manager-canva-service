@@ -460,6 +460,139 @@ def test_canva_membership_events_and_auto_join_date_backfill(conn, monkeypatch):
     assert db_rows["owner@example.com"]["joined_at"] == "2024-01-01T00:00:00+00:00"
 
 
+def test_canva_pro_team_403_events_fallback_to_self_and_branduserreport(conn, monkeypatch):
+    """Verify that on standard Canva Pro teams where `GET /_ajax/profile/memberships/events?brand=...`
+    returns HTTP 403, `member_join_dates` automatically falls back to:
+      1. `GET /_ajax/profile/memberships/events?user={self_uid}` (without `brand` param) for the logged-in user, and
+      2. `GET /_ajax/brandreport/v2/branduserreport` (`getuserreportv2`, field `E` / `Pbk`) for existing members,
+      3. `brand.creationDate` for the team owner when earlier than their last-active timestamp.
+    """
+    import invite_lib
+
+    res = import_account_session(
+        conn,
+        label="pro_admin_acc",
+        raw_cookie="CAZ=caz_pro; __cuid=cuid_pro; CAU=U_ADMIN_SELF",
+        owner_email="admin@example.com",
+        from_sheet=False,
+    )
+    acc_id = res["account_id"]
+
+    with write_txn(conn) as txn:
+        cur = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 sheet_enabled, ops_paused, health)
+            VALUES (?, 'B_PRO_403_BRAND', 'Pro Team 403', 'canva_default', 50, 1, 0, 'ok')
+            """,
+            (acc_id,),
+        )
+        team_id = cur.lastrowid
+
+    class _FakeResp:
+        def __init__(self, payload: dict, status_code: int = 200) -> None:
+            self.status_code = status_code
+            self.text = ")]}'\n" + json.dumps(payload)
+
+    def _fake_http(method, path, brand, cookies, *, canva_request, data=None, params=None):
+        if canva_request == "getbrandapi":
+            return _FakeResp(
+                {
+                    "brand": {
+                        "id": brand,
+                        "displayName": "Pro Team 403",
+                        "creationDate": 1704067200000,  # 2024-01-01T00:00:00+00:00
+                        "settings": {"R": 50},
+                        "memberCount": 3,
+                    }
+                }
+            )
+        if canva_request == "findbrandmembersv2":
+            return _FakeResp(
+                {
+                    "members": [
+                        {
+                            "user": {"id": "U_OWNER_01", "displayName": "Original Owner"},
+                            "email": "owner@example.com",
+                            "role": "A",
+                        },
+                        {
+                            "user": {"id": "U_ADMIN_SELF", "displayName": "Admin Self"},
+                            "email": "admin@example.com",
+                            "role": "ADMIN",
+                        },
+                        {
+                            "user": {"id": "U_OLD_PRO_02", "displayName": "Old Pro Member"},
+                            "email": "oldpro@example.com",
+                            "role": "B",
+                        },
+                    ]
+                }
+            )
+        if canva_request == "findbrandmembershipevents":
+            # Standard Canva Pro behavior: 403 if `brand` param is passed, 200 if only `user=self_uid`
+            if isinstance(params, dict) and "brand" in params:
+                return _FakeResp({"statusCode": 403, "error": "forbidden"}, status_code=403)
+            if isinstance(params, dict) and params.get("user") == "U_ADMIN_SELF":
+                return _FakeResp(
+                    {
+                        "events": [
+                            {
+                                "id": 9001,
+                                "brand": brand,
+                                "user": "U_ADMIN_SELF",
+                                "type": "ADD",
+                                "changeDate": 1741790075000,  # 2025-03-12T14:34:35+00:00
+                            }
+                        ]
+                    }
+                )
+            return _FakeResp({"statusCode": 403, "error": "forbidden"}, status_code=403)
+        if canva_request == "getminimumdatev2":
+            return _FakeResp({"A": brand, "B": 1704067200000})
+        if canva_request == "getuserreportv2":
+            return _FakeResp(
+                {
+                    "A": [
+                        {
+                            "A": "U_OWNER_01",
+                            "B": "Original Owner",
+                            "C": "OWNER",
+                            "D": "owner@example.com",
+                            "E": 1760000000000,  # newer activity date than creationDate
+                        },
+                        {
+                            "A": "U_OLD_PRO_02",
+                            "B": "Old Pro Member",
+                            "C": "MEMBER",
+                            "D": "oldpro@example.com",
+                            "E": 1743384720000,  # 2025-03-31T01:32:00+00:00
+                        },
+                    ]
+                }
+            )
+        if canva_request == "findbrandinvitationsv2":
+            return _FakeResp({"A": []})
+        raise AssertionError(f"Unexpected canva_request: {canva_request}")
+
+    monkeypatch.setattr(invite_lib, "_http", _fake_http)
+
+    team_row = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    roster = _scan_and_cache_team(conn, team_row)
+
+    by_email = {m["email"]: m for m in roster["members"]}
+    # Owner gets brand creationDate (earlier than last-active timestamp in branduserreport)
+    assert by_email["owner@example.com"]["joined_at"] == "2024-01-01T00:00:00+00:00"
+    assert by_email["owner@example.com"]["is_initial"] == 0
+    # Logged-in admin gets exact ADD event changeDate from `?user=U_ADMIN_SELF`
+    assert by_email["admin@example.com"]["joined_at"] == "2025-03-12T14:34:35+00:00"
+    assert by_email["admin@example.com"]["is_initial"] == 0
+    # Old member gets historical timestamp from `branduserreport` (`getuserreportv2`)
+    assert by_email["oldpro@example.com"]["joined_at"] == "2025-03-31T01:32:00+00:00"
+    assert by_email["oldpro@example.com"]["is_initial"] == 0
+
+
 def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch):
     """Verify `POST /v1/teams/{team_id}/members/remove` calls Canva's
     `updatebrandmembers` (`POST /_ajax/profile/brands/members` with `{"brand": ..., "remove": [uid]}`),
