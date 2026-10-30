@@ -1913,7 +1913,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
       const NL = String.fromCharCode(10);
       const BS = String.fromCharCode(92);
 
-      const secret = configSummary ? configSummary.secret_key : '6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72';
+      const secret = (configSummary && (configSummary.secret_key || configSummary.api_key)) || '6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72';
       const baseUrl = window.location.origin.replace(':8081', ':8080') + '/v1';
       const openApiUrl = window.location.origin.replace(':8081', ':8080') + '/openapi.json';
       const swaggerUrl = window.location.origin.replace(':8081', ':8080') + '/docs';
@@ -2306,7 +2306,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={{ fontSize: 12, fontFamily: 'JetBrains Mono', color: 'var(--color-success)' }}>
-                    {secret.slice(0, 18)}...{secret.slice(-10)}
+                    {(secret || '').slice(0, 18)}...{(secret || '').slice(-10)}
                   </span>
                   <button
                     onClick={() => copyText("X-API-Key: " + secret, 'Đã sao chép Header!')}
@@ -2604,7 +2604,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
                 {/* Headers Info */}
                 <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono' }}>
-                  Headers tự động đính kèm: <code>X-API-Key: {secret.slice(0, 10)}...</code>
+                  Headers tự động đính kèm: <code>X-API-Key: {(secret || '').slice(0, 10)}...</code>
                 </div>
 
                 {/* Body (if POST) */}
@@ -3064,6 +3064,7 @@ def create_admin_app() -> FastAPI:
         return {
             "api_url": "http://127.0.0.1:8080/v1",
             "api_key": secret,
+            "secret_key": secret,
             "docs_url": "http://127.0.0.1:8080/docs",
             "db_path": os.environ.get("CANVA_DB_PATH", "./data/canva.db"),
             "itoken_url": os.environ.get("CANVA_I_TOKEN_URL", "http://127.0.0.1:8787/mint-i"),
