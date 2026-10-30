@@ -89,3 +89,93 @@ class EventsQuery(BaseModel):
 
     after: int = Field(ge=0)
     limit: int = Field(default=100, ge=1, le=100)
+
+
+class HealthDatabaseStats(BaseModel):
+    """Chi tiết trạng thái kết nối và số liệu thống kê trong SQLite Database."""
+
+    connected: bool = Field(description="True nếu kết nối SQLite WAL hoạt động bình thường.")
+    inventory_revision: int = Field(
+        default=1, description="Phiên bản tồn kho hiện tại (tăng mỗi khi ghế thay đổi)."
+    )
+    accounts_total: int = Field(default=0, description="Tổng số tài khoản Canva đã nạp.")
+    accounts_healthy: int = Field(
+        default=0, description="Số tài khoản Canva đang bật (enabled=1) và health='ok'."
+    )
+    teams_total: int = Field(default=0, description="Tổng số Team Canva trong hệ thống.")
+    teams_sellable: int = Field(
+        default=0,
+        description="Số Team đang mở bán (sheet_enabled=1, ops_paused=0, health='ok').",
+    )
+    active_invites_queued: int = Field(
+        default=0, description="Số đơn hàng đang xếp hàng chờ Worker gửi lời mời."
+    )
+    active_invites_invited: int = Field(
+        default=0, description="Số lời mời đã gửi trên Canva và đang chờ khách bấm Accept."
+    )
+    outbox_latest_seq: int = Field(
+        default=0, description="Sequence ID mới nhất trong bảng sự kiện outbox."
+    )
+    outbox_acked_seq: int = Field(
+        default=0, description="Sequence ID gần nhất đã được Bot/Consumer xác nhận (ACK)."
+    )
+
+
+class HealthStockSnapshot(BaseModel):
+    """Thông tin nhanh số ghế trống khả dụng của Pool được truy vấn."""
+
+    pool: str = Field(description="Tên pool kiểm tra (mặc định: 'canva_default').")
+    available_seats: int = Field(
+        default=0, description="Số lượng ghế trống thực tế có thể nhận đơn ngay."
+    )
+    inventory_revision: int = Field(
+        default=1, description="Inventory revision tương ứng tại thời điểm đọc."
+    )
+
+
+class HealthITokenStatus(BaseModel):
+    """Trạng thái của dịch vụ cấp I-Token (reCAPTCHA / Castle browser sidecar)."""
+
+    configured_url: str = Field(description="URL cấu hình của I-Token microservice.")
+    status: str = Field(
+        description="Trạng thái kiểm tra: 'skipped' (không bật check_itoken), 'ok', hoặc 'unreachable'."
+    )
+
+
+class HealthIntegrationGuide(BaseModel):
+    """Thông tin hướng dẫn đấu nối nhanh dành cho các Repo vệ tinh (WebUI, Telegram Bot, Shop Backend)."""
+
+    base_path: str = Field(default="/v1", description="Base path cho toàn bộ REST API.")
+    docs_url: str = Field(default="/docs", description="Đường dẫn tài liệu Swagger UI tương tác.")
+    openapi_url: str = Field(default="/openapi.json", description="Đường dẫn OpenAPI 3.1 JSON schema.")
+    auth_methods: list[str] = Field(
+        description="Các phương thức xác thực được hỗ trợ cho các endpoint bảo vệ dưới /v1/*."
+    )
+    core_endpoints: dict[str, str] = Field(
+        description="Danh sách các endpoint cốt lõi để các dịch vụ khác đấu nối."
+    )
+
+
+class HealthCheckResponse(BaseModel):
+    """GET /v1/health & GET /v1/healthz response.
+
+    Dùng để:
+    1. Kiểm tra sức khỏe toàn diện của dịch vụ (API, SQLite DB, Worker queue, Accounts, Teams, Stock).
+    2. Làm điểm khám phá dịch vụ (Service Discovery) cho các repo WebUI, Telegram Bot, hoặc Shop Backend.
+    """
+
+    status: str = Field(description="Trạng thái tổng thể của dịch vụ: 'ok' hoặc 'degraded'.")
+    service: str = Field(default="vhps-canva-service", description="Tên định danh của dịch vụ.")
+    version: str = Field(default="1.0.0", description="Phiên bản hợp đồng API hiện tại.")
+    timestamp: datetime = Field(description="Thời điểm máy chủ phản hồi (UTC ISO-8601).")
+    api: str = Field(default="ok", description="Trạng thái tầng HTTP FastAPI ('ok').")
+    worker: str = Field(description="Trạng thái tầng Reconcile/Invite Worker ('ok' | 'unknown').")
+    sheets: str = Field(description="Trạng thái tầng đồng bộ Sheets ('ok' | 'unknown').")
+    accounts: str = Field(description="Trạng thái kho tài khoản Canva ('ok' | 'empty').")
+    teams: str = Field(description="Trạng thái kho Team Canva ('ok' | 'empty').")
+    database: HealthDatabaseStats = Field(description="Chi tiết thống kê trong SQLite Database.")
+    stock: HealthStockSnapshot = Field(description="Số lượng ghế trống khả dụng của Pool.")
+    itoken_service: HealthITokenStatus = Field(description="Trạng thái kết nối tới I-Token sidecar.")
+    integration_guide: HealthIntegrationGuide = Field(
+        description="Chỉ dẫn đấu nối nhanh cho các repo bên ngoài."
+    )

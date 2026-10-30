@@ -64,11 +64,18 @@ def signed_request(client, method, path, *, json_body=None, nonce=None, ts=None,
 
 def test_healthz_no_auth():
     client = TestClient(app)
-    resp = client.get("/v1/healthz")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["status"] == "ok"
-    assert body["api"] == "ok"
+    for path in ("/v1/healthz", "/v1/health", "/health"):
+        resp = client.get(path, params={"pool": "canva_default"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "ok"
+        assert body["api"] == "ok"
+        assert body["service"] == "vhps-canva-service"
+        assert body["database"]["connected"] is True
+        assert body["stock"]["pool"] == "canva_default"
+        assert "available_seats" in body["stock"]
+        assert body["itoken_service"]["status"] == "skipped"
+        assert "/v1/health" in body["integration_guide"]["core_endpoints"]["health"]
 
 
 def test_protected_route_without_signature_rejected(client):
