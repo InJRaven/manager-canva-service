@@ -750,3 +750,253 @@ def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch
         (team_id,),
     ).fetchone()
     assert audit_row is not None
+
+
+def test_timed_membership_countdown_starts_on_join_and_auto_kicks_on_expiry(conn):
+    """Verify timed subscription lifecycle:
+    1. Creating an invite with `subscription_days=30` leaves `membership_expires_at=None`
+       while `queued` and `invited`.
+    2. Countdown only starts when the user actually joins (`joined_at + 30 days`).
+    3. Pre-existing / owner members without `subscription_days` are never auto-kicked.
+    4. When `now >= membership_expires_at`, `reconcile_expired_memberships` calls
+       `remove_member`, sets `invites.status = 'closed'`, releases the seat hold,
+       emits `membership.closed`, and allows the email to re-buy afterwards.
+    """
+    from datetime import timedelta
+    from worker.canva_client import FakeCanvaClient
+    from worker.reconcile import (
+        process_queued_invites,
+        reconcile_active_invites,
+        reconcile_expired_memberships,
+    )
+
+    acc_id = import_account_session(
+        conn,
+        label="acc-timed",
+        owner_email="owner@example.com",
+        raw_cookie="CAZ=caz_timed; __cuid=0123456789abcdef0123456789abcdef",
+    )["account_id"]
+    t0 = datetime(2026, 6, 1, 10, 0, 0, tzinfo=timezone.utc)
+    brand = "B_TIMED_BRAND"
+    with write_txn(conn) as txn:
+        cur = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 members_count, pending_count, sheet_enabled, ops_paused, health, profile_synced_at)
+            VALUES (?, ?, 'Timed Pro Team', 'canva_default', 5, 1, 0, 1, 0, 'ok', ?)
+            """,
+            (acc_id, brand, t0.isoformat()),
+        )
+        team_id = cur.lastrowid
+
+    fake_canva = FakeCanvaClient()
+    fake_canva.ensure_team(
+        brand,
+        members=["owner@example.com", "legacy_unlimited@example.com"],
+        capacity=5,
+    )
+
+    # 1. Admit order with subscription_days=30
+    res = admit(
+        conn,
+        order_code="ORD-30D-1",
+        email="buyer30@example.com",
+        attempt=1,
+        pool="canva_default",
+        subscription_days=30,
+    )
+    assert res["subscription_days"] == 30
+
+    # Send invite at t0
+    proc = process_queued_invites(conn, fake_canva, now=t0)
+    assert proc[0]["outcome"] == "invited"
+
+    # While still pending (`invited`), membership_expires_at MUST be None!
+    inv_pending = conn.execute(
+        "SELECT subscription_days, joined_at, membership_expires_at FROM invites WHERE order_code = 'ORD-30D-1'"
+    ).fetchone()
+    assert inv_pending["subscription_days"] == 30
+    assert inv_pending["joined_at"] is None
+    assert inv_pending["membership_expires_at"] is None
+
+    # 2. Customer accepts invite 2 days later (`t_join = t0 + 2 days`)
+    t_join = t0 + timedelta(days=2)
+    fake_canva.simulate_join(brand, "buyer30@example.com", joined_at=t_join.isoformat())
+    rec = reconcile_active_invites(conn, fake_canva, now=t_join)
+    assert rec == [{"order_code": "ORD-30D-1", "outcome": "joined"}]
+
+    expected_exp = (t_join + timedelta(days=30)).isoformat()
+    inv_joined = conn.execute(
+        "SELECT status, subscription_days, joined_at, membership_expires_at FROM invites WHERE order_code = 'ORD-30D-1'"
+    ).fetchone()
+    assert inv_joined["status"] == "joined"
+    assert inv_joined["joined_at"] == t_join.isoformat()
+    assert inv_joined["membership_expires_at"] == expected_exp
+
+    tm_joined = conn.execute(
+        "SELECT subscription_days, joined_at, membership_expires_at FROM team_members WHERE team_id = ? AND email = 'buyer30@example.com'",
+        (team_id,),
+    ).fetchone()
+    assert tm_joined is not None
+    assert tm_joined["subscription_days"] == 30
+    assert tm_joined["membership_expires_at"] == expected_exp
+
+    # Legacy member has NULL expiration (unlimited)
+    tm_legacy = conn.execute(
+        "SELECT subscription_days, membership_expires_at FROM team_members WHERE team_id = ? AND email = 'legacy_unlimited@example.com'",
+        (team_id,),
+    ).fetchone()
+    assert tm_legacy["subscription_days"] is None
+    assert tm_legacy["membership_expires_at"] is None
+
+    # 3. At 29 days after join (31 days after invite sent!), member is NOT expired yet
+    t_29d = t_join + timedelta(days=29, hours=23)
+    kicked_early = reconcile_expired_memberships(conn, fake_canva, now=t_29d)
+    assert kicked_early == []
+    assert "buyer30@example.com" in fake_canva.teams[brand].members
+
+    # 4. At 30 days + 1 minute after join, member is automatically kicked!
+    t_expired = t_join + timedelta(days=30, minutes=1)
+    kicked = reconcile_expired_memberships(conn, fake_canva, now=t_expired)
+    assert len(kicked) == 1
+    assert kicked[0]["email"] == "buyer30@example.com"
+    assert kicked[0]["order_code"] == "ORD-30D-1"
+    assert kicked[0]["outcome"] == "expired_kicked"
+
+    # Removed from Canva team, while owner and legacy unlimited member remain untouched
+    assert "buyer30@example.com" not in fake_canva.teams[brand].members
+    assert "owner@example.com" in fake_canva.teams[brand].members
+    assert "legacy_unlimited@example.com" in fake_canva.teams[brand].members
+
+    # Invite row is now closed (`subscription_expired`), reservation is released
+    inv_closed = conn.execute(
+        "SELECT status, last_error, closed_at FROM invites WHERE order_code = 'ORD-30D-1'"
+    ).fetchone()
+    assert inv_closed["status"] == "closed"
+    assert inv_closed["last_error"] == "subscription_expired"
+
+    res_closed = conn.execute(
+        "SELECT hold_state, release_reason FROM order_reservations WHERE order_code = 'ORD-30D-1'"
+    ).fetchone()
+    assert res_closed["hold_state"] == "released"
+    assert res_closed["release_reason"] == "subscription_expired"
+
+    # Outbox emitted membership.closed
+    ev = conn.execute(
+        "SELECT payload FROM events ORDER BY seq DESC LIMIT 1"
+    ).fetchone()
+    ev_payload = json.loads(ev["payload"])
+    assert ev_payload["type"] == "membership.closed"
+    assert ev_payload["order_code"] == "ORD-30D-1"
+
+    # 5. Same email can buy a brand new subscription afterwards without conflict!
+    res_rebuy = admit(
+        conn,
+        order_code="ORD-30D-REBUY",
+        email="buyer30@example.com",
+        attempt=1,
+        pool="canva_default",
+        subscription_days=60,
+    )
+    assert res_rebuy["status"] == "queued"
+    assert res_rebuy["subscription_days"] == 60
+
+
+def test_timed_membership_api_endpoints_extend_expiring_and_sweep(admin_client, conn):
+    """Test `/v1/invites/{order_code}/extend`, `/v1/teams/{team_id}/members/expiration`,
+    `/v1/members/expiring`, and `/v1/members/expire-sweep`.
+    """
+    acc_id = import_account_session(
+        conn,
+        label="acc-api-exp",
+        owner_email="owner@example.com",
+        raw_cookie="CAZ=caz_exp; __cuid=0123456789abcdef0123456789abcdef",
+    )["account_id"]
+    with write_txn(conn) as txn:
+        cur = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 members_count, pending_count, sheet_enabled, ops_paused, health, profile_synced_at)
+            VALUES (?, 'B_EXP_API', 'API Exp Team', 'canva_default', 10, 1, 0, 1, 0, 'ok', ?)
+            """,
+            (acc_id, NOW_ISO),
+        )
+        team_id = cur.lastrowid
+
+    # 1. Create invite via POST /v1/invites with subscription_days=30
+    create_resp = admin_client.post(
+        "/v1/invites",
+        json={
+            "order_code": "ORD-API-30D",
+            "email": "subuser@example.com",
+            "attempt": 1,
+            "pool": "canva_default",
+            "subscription_days": 30,
+        },
+    )
+    assert create_resp.status_code == 200
+    assert create_resp.json()["subscription_days"] == 30
+
+    # Manual resolve as joined -> starts the 30-day countdown from now
+    res_resp = admin_client.post(
+        "/v1/invites/ORD-API-30D/resolve",
+        json={"resolution": "joined", "note": "joined ok"},
+    )
+    assert res_resp.status_code == 200
+    res_data = res_resp.json()
+    assert res_data["subscription_days"] == 30
+    assert res_data["membership_expires_at"] is not None
+    initial_exp = res_data["membership_expires_at"]
+
+    # Seed team_members row for subuser@example.com
+    with write_txn(conn) as txn:
+        txn.execute(
+            """
+            INSERT INTO team_members
+                (team_id, email, user_id, display_name, role, joined_at, first_seen_at,
+                 is_initial, order_code, subscription_days, membership_expires_at, updated_at)
+            VALUES (?, 'subuser@example.com', 'U_SUB_1', 'Sub User', 'B', ?, ?, 0, 'ORD-API-30D', 30, ?, ?)
+            """,
+            (team_id, res_data["joined_at"], NOW_ISO, initial_exp, NOW_ISO),
+        )
+
+    # 2. Extend by +15 days via POST /v1/invites/ORD-API-30D/extend
+    ext_resp = admin_client.post(
+        "/v1/invites/ORD-API-30D/extend",
+        json={"extend_days": 15},
+    )
+    assert ext_resp.status_code == 200
+    ext_data = ext_resp.json()
+    assert ext_data["subscription_days"] == 45
+    assert ext_data["membership_expires_at"] > initial_exp
+
+    # 3. Check GET /v1/members/expiring?within_days=60
+    exp_list = admin_client.get("/v1/members/expiring?within_days=60").json()
+    assert exp_list["count"] == 1
+    assert exp_list["members"][0]["email"] == "subuser@example.com"
+    assert exp_list["members"][0]["subscription_days"] == 45
+    assert exp_list["members"][0]["is_expired"] is False
+    assert exp_list["members"][0]["days_remaining"] > 40
+
+    # 4. Set member to unlimited via POST /v1/teams/{team_id}/members/expiration
+    unlim_resp = admin_client.post(
+        f"/v1/teams/{team_id}/members/expiration",
+        json={"email": "subuser@example.com", "unlimited": True},
+    )
+    assert unlim_resp.status_code == 200
+    assert unlim_resp.json()["subscription_days"] is None
+    assert unlim_resp.json()["membership_expires_at"] is None
+    assert admin_client.get("/v1/members/expiring").json()["count"] == 0
+
+    # 5. Re-set member to 7-day trial via POST /v1/teams/{team_id}/members/expiration
+    trial_resp = admin_client.post(
+        f"/v1/teams/{team_id}/members/expiration",
+        json={"email": "subuser@example.com", "subscription_days": 7},
+    )
+    assert trial_resp.status_code == 200
+    assert trial_resp.json()["subscription_days"] == 7
+    assert trial_resp.json()["membership_expires_at"] is not None
+    assert admin_client.get("/v1/members/expiring?within_days=10").json()["count"] == 1
+

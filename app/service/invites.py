@@ -40,8 +40,9 @@ IMMEDIATE does not nest in sqlite3). So:
 
 from __future__ import annotations
 
+import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.db.connection import bump_inventory_revision, write_txn
 from app.schemas.events import EventType
@@ -85,6 +86,36 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def resolve_subscription_days(explicit_days: int | None = None) -> int | None:
+    """Resolve effective `subscription_days` from explicit request param or `CANVA_DEFAULT_SUBSCRIPTION_DAYS`."""
+    if explicit_days is not None:
+        return int(explicit_days) if int(explicit_days) > 0 else None
+    env_val = os.environ.get("CANVA_DEFAULT_SUBSCRIPTION_DAYS", "").strip()
+    if env_val:
+        try:
+            parsed = int(env_val)
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
+    return None
+
+
+def compute_membership_expires_at(
+    joined_at_iso: str | None, subscription_days: int | None
+) -> str | None:
+    """Calculate `membership_expires_at` (`joined_at + timedelta(days=subscription_days)`)."""
+    if not joined_at_iso or not subscription_days or int(subscription_days) <= 0:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(joined_at_iso))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (dt + timedelta(days=int(subscription_days))).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
 def _reservation_row(conn: sqlite3.Connection, order_code: str) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM order_reservations WHERE order_code = ?", (order_code,)
@@ -101,11 +132,21 @@ def _invite_row_for_attempt(
 
 
 def _result_from_rows(invite: sqlite3.Row, reservation: sqlite3.Row | None) -> dict:
+    sub_days = (
+        invite["subscription_days"]
+        if "subscription_days" in invite.keys() and invite["subscription_days"] is not None
+        else (
+            reservation["subscription_days"]
+            if reservation and "subscription_days" in reservation.keys()
+            else None
+        )
+    )
     return {
         "status": invite["status"],
         "wait_reason": invite["wait_reason"],
         "service_accepted_at": reservation["service_accepted_at"] if reservation else None,
         "accepted_revision": reservation["accepted_revision"] if reservation else None,
+        "subscription_days": sub_days,
     }
 
 
@@ -171,6 +212,7 @@ def admit(
     attempt: int,
     pool: str,
     user_ref: str | None = None,
+    subscription_days: int | None = None,
 ) -> dict:
     """Plan §4.4 POST /invites + §4.5 idempotency key (order_code, attempt).
 
@@ -180,6 +222,7 @@ def admit(
     status/wait_reason/service_accepted_at/accepted_revision on success
     (including the queued/waiting_capacity and idempotent-replay cases).
     """
+    eff_days = resolve_subscription_days(subscription_days)
     existing_invite = _invite_row_for_attempt(conn, order_code, attempt)
     if existing_invite is not None:
         if existing_invite["email"] != email or existing_invite["pool"] != pool:
@@ -215,6 +258,7 @@ def admit(
             attempt=attempt,
             pool=pool,
             user_ref=user_ref,
+            subscription_days=eff_days,
             reservation=reservation,
         )
 
@@ -225,6 +269,7 @@ def admit(
         attempt=attempt,
         pool=pool,
         user_ref=user_ref,
+        subscription_days=eff_days,
     )
 
 
@@ -236,6 +281,7 @@ def _admit_happy_accept(
     attempt: int,
     pool: str,
     user_ref: str | None,
+    subscription_days: int | None = None,
 ) -> dict:
     """Brand new order_code, capacity available: atomically bump the
     inventory revision, insert the `held`/`active` reservation, and insert
@@ -250,18 +296,18 @@ def _admit_happy_accept(
                 """
                 INSERT INTO order_reservations
                     (order_code, pool, team_id, hold_state, hold_reason,
-                     service_accepted_at, accepted_revision)
-                VALUES (?, ?, NULL, 'held', 'active', ?, ?)
+                     service_accepted_at, accepted_revision, subscription_days)
+                VALUES (?, ?, NULL, 'held', 'active', ?, ?, ?)
                 """,
-                (order_code, pool, now, revision),
+                (order_code, pool, now, revision, subscription_days),
             )
             txn.execute(
                 """
                 INSERT INTO invites
-                    (order_code, attempt, email, pool, status, wait_reason, user_ref)
-                VALUES (?, ?, ?, ?, 'queued', NULL, ?)
+                    (order_code, attempt, email, pool, status, wait_reason, user_ref, subscription_days)
+                VALUES (?, ?, ?, ?, 'queued', NULL, ?, ?)
                 """,
-                (order_code, attempt, email, pool, user_ref),
+                (order_code, attempt, email, pool, user_ref, subscription_days),
             )
     except sqlite3.IntegrityError as exc:
         raise _map_integrity_error(conn, order_code, attempt, email, pool, exc) from exc
@@ -271,6 +317,7 @@ def _admit_happy_accept(
         "wait_reason": None,
         "service_accepted_at": now,
         "accepted_revision": revision,
+        "subscription_days": subscription_days,
     }
 
 
@@ -282,6 +329,7 @@ def _admit_waiting_capacity(
     attempt: int,
     pool: str,
     user_ref: str | None,
+    subscription_days: int | None = None,
     reservation: sqlite3.Row | None,
 ) -> dict:
     """Plan §4.5 "Nếu đã accept nhưng capacity biến mất trước click": not a
@@ -294,6 +342,15 @@ def _admit_waiting_capacity(
     """
     now = _now()
     first_time_waiting = reservation is None
+    eff_days = (
+        subscription_days
+        if subscription_days is not None
+        else (
+            reservation["subscription_days"]
+            if reservation and "subscription_days" in reservation.keys()
+            else None
+        )
+    )
 
     try:
         with write_txn(conn) as txn:
@@ -303,10 +360,10 @@ def _admit_waiting_capacity(
                     """
                     INSERT INTO order_reservations
                         (order_code, pool, team_id, hold_state, hold_reason,
-                         service_accepted_at, accepted_revision, waiting_since)
-                    VALUES (?, ?, NULL, 'held', 'waiting_capacity', ?, ?, ?)
+                         service_accepted_at, accepted_revision, waiting_since, subscription_days)
+                    VALUES (?, ?, NULL, 'held', 'waiting_capacity', ?, ?, ?, ?)
                     """,
-                    (order_code, pool, now, revision, now),
+                    (order_code, pool, now, revision, now, eff_days),
                 )
                 service_accepted_at = now
                 accepted_revision = revision
@@ -328,10 +385,10 @@ def _admit_waiting_capacity(
             txn.execute(
                 """
                 INSERT INTO invites
-                    (order_code, attempt, email, pool, status, wait_reason, user_ref)
-                VALUES (?, ?, ?, ?, 'queued', 'waiting_capacity', ?)
+                    (order_code, attempt, email, pool, status, wait_reason, user_ref, subscription_days)
+                VALUES (?, ?, ?, ?, 'queued', 'waiting_capacity', ?, ?)
                 """,
-                (order_code, attempt, email, pool, user_ref),
+                (order_code, attempt, email, pool, user_ref, eff_days),
             )
     except sqlite3.IntegrityError as exc:
         raise _map_integrity_error(conn, order_code, attempt, email, pool, exc) from exc
@@ -352,6 +409,7 @@ def _admit_waiting_capacity(
         "wait_reason": "waiting_capacity",
         "service_accepted_at": service_accepted_at,
         "accepted_revision": accepted_revision,
+        "subscription_days": eff_days,
     }
 
 
@@ -419,6 +477,25 @@ def get_detail(conn: sqlite3.Connection, order_code: str) -> dict | None:
         for row in invites[1:]
     ]
 
+    sub_days = (
+        latest["subscription_days"]
+        if latest and "subscription_days" in latest.keys() and latest["subscription_days"] is not None
+        else (
+            reservation["subscription_days"]
+            if reservation and "subscription_days" in reservation.keys()
+            else None
+        )
+    )
+    mem_exp = (
+        latest["membership_expires_at"]
+        if latest and "membership_expires_at" in latest.keys() and latest["membership_expires_at"]
+        else (
+            reservation["membership_expires_at"]
+            if reservation and "membership_expires_at" in reservation.keys()
+            else None
+        )
+    )
+
     return {
         "attempt": latest["attempt"] if latest else None,
         "invite_round": latest["invite_round"] if latest else None,
@@ -429,6 +506,9 @@ def get_detail(conn: sqlite3.Connection, order_code: str) -> dict | None:
             if latest
             else ("cancelled" if reservation and reservation["hold_state"] == "released" else None)
         ),
+        "subscription_days": sub_days,
+        "joined_at": latest["joined_at"] if latest and "joined_at" in latest.keys() else None,
+        "membership_expires_at": mem_exp,
         "reservation": (
             {
                 "hold_state": reservation["hold_state"],
@@ -437,6 +517,8 @@ def get_detail(conn: sqlite3.Connection, order_code: str) -> dict | None:
                 "accepted_revision": reservation["accepted_revision"],
                 "team_ref": reservation["team_id"],
                 "release_reason": reservation["release_reason"],
+                "subscription_days": sub_days,
+                "membership_expires_at": mem_exp,
             }
             if reservation is not None
             else None
@@ -491,7 +573,14 @@ def cancel(conn: sqlite3.Connection, *, order_code: str, pool: str) -> dict:
     return {"status": "cancelled"}
 
 
-def reinvite(conn: sqlite3.Connection, *, order_code: str, email: str, attempt: int) -> dict:
+def reinvite(
+    conn: sqlite3.Connection,
+    *,
+    order_code: str,
+    email: str,
+    attempt: int,
+    subscription_days: int | None = None,
+) -> dict:
     """Plan §4.4 POST /invites/{order_code}/reinvite: requires a prior
     attempt (attempt - 1) whose status is 'expired'. Creates a new attempt
     row at `attempt` with status='queued', invite_round left NULL (plan
@@ -506,26 +595,42 @@ def reinvite(conn: sqlite3.Connection, *, order_code: str, email: str, attempt: 
 
     reservation = _reservation_row(conn, order_code)
     pool = prior["pool"]
+    eff_days = (
+        int(subscription_days)
+        if subscription_days is not None and int(subscription_days) > 0
+        else (
+            prior["subscription_days"]
+            if "subscription_days" in prior.keys() and prior["subscription_days"] is not None
+            else (
+                reservation["subscription_days"]
+                if reservation and "subscription_days" in reservation.keys()
+                else None
+            )
+        )
+    )
 
     try:
         with write_txn(conn) as txn:
+            if subscription_days is not None and reservation is not None:
+                txn.execute(
+                    "UPDATE order_reservations SET subscription_days = ? WHERE order_code = ?",
+                    (eff_days, order_code),
+                )
             txn.execute(
                 """
-                INSERT INTO invites (order_code, attempt, email, pool, status, wait_reason)
-                VALUES (?, ?, ?, ?, 'queued', NULL)
+                INSERT INTO invites
+                    (order_code, attempt, email, pool, status, wait_reason, subscription_days)
+                VALUES (?, ?, ?, ?, 'queued', NULL, ?)
                 """,
-                (order_code, attempt, email, pool),
+                (order_code, attempt, email, pool, eff_days),
             )
     except sqlite3.IntegrityError as exc:
         raise _map_integrity_error(conn, order_code, attempt, email, pool, exc) from exc
-
-    # TODO(P2): invite_round is NOT consumed here -- plan §4.5 assigns/
-    # increments invite_round only after the worker verifies the invite was
-    # actually sent (Pending observed), which is out of admission's scope.
 
     return {
         "status": "queued",
         "wait_reason": None,
         "service_accepted_at": reservation["service_accepted_at"] if reservation else None,
         "accepted_revision": reservation["accepted_revision"] if reservation else None,
+        "subscription_days": eff_days,
     }

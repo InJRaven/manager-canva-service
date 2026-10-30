@@ -29,6 +29,7 @@ from worker.reconcile import (
     process_queued_invites,
     reconcile_active_invites,
     reconcile_cancel_requests,
+    reconcile_expired_memberships,
     recover_stale_leases,
 )
 from worker.webhook import deliver_due_webhooks
@@ -66,6 +67,7 @@ def run_worker_tick(
         worker_id=worker_id,
         lease_seconds=lease_seconds,
     )
+    expired_kicked = reconcile_expired_memberships(conn, canva_client)
     webhooks = deliver_due_webhooks(conn)
 
     return {
@@ -73,6 +75,7 @@ def run_worker_tick(
         "cancelled": cancelled,
         "processed": processed,
         "reconciled": reconciled,
+        "expired_kicked": expired_kicked,
         "webhooks": webhooks,
     }
 

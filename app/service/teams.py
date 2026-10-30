@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.db.connection import bump_inventory_revision, write_txn
+from app.service.invites import compute_membership_expires_at
 from app.service.stock import fulfill_hold
 
 # In-memory cache of live team rosters (team_id -> {"members": [...], "pending": [...], "synced_at": ...})
@@ -95,6 +96,10 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
         o_email = o_inv["email"].strip().lower()
         if o_email in member_emails:
             j_ts = canva_join_by_email.get(o_email) or o_inv["joined_at"] or now_iso
+            if o_inv["invited_at"] and str(j_ts) < str(o_inv["invited_at"]):
+                j_ts = now_iso
+            sub_days = o_inv["subscription_days"]
+            mem_exp = compute_membership_expires_at(j_ts, sub_days)
             try:
                 with write_txn(conn) as txn:
                     txn.execute(
@@ -102,11 +107,17 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
                         UPDATE invites
                            SET status = 'joined',
                                joined_at = ?,
+                               membership_expires_at = ?,
                                updated_at = ?
                          WHERE id = ?
                         """,
-                        (j_ts, now_iso, o_inv["id"]),
+                        (j_ts, mem_exp, now_iso, o_inv["id"]),
                     )
+                    if mem_exp:
+                        txn.execute(
+                            "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                            (mem_exp, now_iso, o_inv["order_code"]),
+                        )
                 fulfill_hold(conn, o_inv["order_code"])
             except Exception:
                 pass
@@ -167,7 +178,8 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
     try:
         db_members = conn.execute(
             """
-            SELECT email, user_id, display_name, role, joined_at, first_seen_at, is_initial, order_code
+            SELECT email, user_id, display_name, role, joined_at, first_seen_at,
+                   is_initial, order_code, subscription_days, membership_expires_at
               FROM team_members
              WHERE team_id = ?
              ORDER BY

@@ -24,7 +24,7 @@ import random
 import sqlite3
 import tempfile
 from collections.abc import Iterator
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request
@@ -42,7 +42,9 @@ from app.schemas.api import (
     InviteCreateResponse,
     InviteDetailResponse,
     ManualResolveRequest,
+    MemberExpirationUpdateRequest,
     OpsPauseRequest,
+    OrderExtendRequest,
     ReinviteRequest,
     RemoveMemberRequest,
     ReservationView,
@@ -60,6 +62,7 @@ from app.service.invites import (
     IdempotencyConflict,
     OrderClosed,
     PreconditionFailed,
+    compute_membership_expires_at,
 )
 from app.service.stock import fulfill_hold, release_hold, team_free_seats
 from app.service.teams import _now, _scan_and_cache_team, get_cached_roster, mask_email
@@ -176,7 +179,9 @@ async def list_invites(
             "hold_state": r["hold_state"],
             "hold_reason": r["hold_reason"],
             "release_reason": r["release_reason"],
+            "subscription_days": r["subscription_days"],
             "joined_at": r["joined_at"],
+            "membership_expires_at": r["membership_expires_at"],
             "created_at": r["created_at"],
         }
         if show_email:
@@ -191,6 +196,11 @@ async def create_invite(
     conn: sqlite3.Connection = Depends(get_db),
 ) -> InviteCreateResponse:
     email_norm = str(req.email).strip().lower()
+    sub_days_req = (
+        req.subscription_days
+        if req.subscription_days is not None
+        else req.duration_days
+    )
     try:
         result = invites.admit(
             conn,
@@ -199,6 +209,7 @@ async def create_invite(
             attempt=req.attempt,
             pool=req.pool,
             user_ref=req.user_ref,
+            subscription_days=sub_days_req,
         )
     except IdempotencyConflict as exc:
         raise HTTPException(status_code=409, detail="idempotency_conflict") from exc
@@ -224,6 +235,7 @@ async def create_invite(
         service_accepted_at=result["service_accepted_at"],
         accepted_revision=result["accepted_revision"],
         wait_reason=result["wait_reason"],
+        subscription_days=result.get("subscription_days"),
     )
 
 
@@ -245,6 +257,9 @@ async def get_invite(
         invite_round=detail["invite_round"],
         email=detail["email"],
         pool=detail["pool"] or "canva_default",
+        subscription_days=detail.get("subscription_days"),
+        joined_at=detail.get("joined_at"),
+        membership_expires_at=detail.get("membership_expires_at"),
         reservation=ReservationView(
             hold_state=HoldState(res["hold_state"]),
             hold_reason=res["hold_reason"],
@@ -252,6 +267,8 @@ async def get_invite(
             accepted_revision=res["accepted_revision"],
             team_ref=team_ref,
             release_reason=res["release_reason"],
+            subscription_days=res.get("subscription_days"),
+            membership_expires_at=res.get("membership_expires_at"),
         ),
         history=detail["history"],
     )
@@ -270,12 +287,18 @@ async def reinvite(
         raise HTTPException(status_code=404, detail="not_found")
 
     email_norm = str(req.email).strip().lower()
+    sub_days_req = (
+        req.subscription_days
+        if req.subscription_days is not None
+        else req.duration_days
+    )
     try:
         result = invites.reinvite(
             conn,
             order_code=order_code,
             email=email_norm,
             attempt=req.attempt,
+            subscription_days=sub_days_req,
         )
     except IdempotencyConflict as exc:
         raise HTTPException(status_code=409, detail="idempotency_conflict") from exc
@@ -295,6 +318,7 @@ async def reinvite(
         service_accepted_at=result["service_accepted_at"],
         accepted_revision=result["accepted_revision"],
         wait_reason=result["wait_reason"],
+        subscription_days=result.get("subscription_days"),
     )
 
 
@@ -341,23 +365,38 @@ async def manual_resolve_invite(
 
     now = _now()
     if req.resolution == "joined":
+        sub_days = inv["subscription_days"]
+        mem_exp = compute_membership_expires_at(now, sub_days)
         with write_txn(conn) as txn:
             txn.execute(
                 """
                 UPDATE invites
                    SET status = 'joined',
                        joined_at = ?,
+                       membership_expires_at = ?,
                        updated_at = ?
                  WHERE id = ?
                 """,
-                (now, now, inv["id"]),
+                (now, mem_exp, now, inv["id"]),
             )
+            if mem_exp:
+                txn.execute(
+                    "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                    (mem_exp, now, order_code),
+                )
             txn.execute(
                 "INSERT INTO audit (invite_id, team_id, kind, detail) VALUES (?, ?, 'manual_resolve', ?)",
                 (
                     inv["id"],
                     inv["team_id"],
-                    json.dumps({"resolution": "joined", "note": req.note}),
+                    json.dumps(
+                        {
+                            "resolution": "joined",
+                            "note": req.note,
+                            "subscription_days": sub_days,
+                            "membership_expires_at": mem_exp,
+                        }
+                    ),
                 ),
             )
         fulfill_hold(conn, order_code)
@@ -370,9 +409,19 @@ async def manual_resolve_invite(
             invite_round=inv["invite_round"],
             email=inv["email"],
             team_ref=str(inv["team_id"]) if inv["team_id"] else None,
-            detail={"manual_resolve": True},
+            detail={
+                "manual_resolve": True,
+                "subscription_days": sub_days,
+                "membership_expires_at": mem_exp,
+            },
         )
-        return {"order_code": order_code, "status": "joined"}
+        return {
+            "order_code": order_code,
+            "status": "joined",
+            "subscription_days": sub_days,
+            "joined_at": now,
+            "membership_expires_at": mem_exp,
+        }
 
     if req.resolution == "not_joined_expired":
         with write_txn(conn) as txn:
@@ -419,6 +468,147 @@ async def manual_resolve_invite(
         return {"order_code": order_code, "status": "expired"}
 
     raise HTTPException(status_code=400, detail="invalid_resolution")
+
+
+@router.post("/invites/{order_code}/extend", tags=["Stock & Invites"])
+async def extend_order_subscription(
+    order_code: str,
+    req: OrderExtendRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Update, extend, or clear (`unlimited=true`) the timed membership for an `order_code`.
+
+    - If the user has not joined yet (`queued` / `invited`), updating `subscription_days` or
+      `extend_days` updates the pending duration so the countdown starts with the new duration
+      once they join.
+    - If the user has already joined (`joined`), recalculates or extends `membership_expires_at`
+      across `invites`, `order_reservations`, and `team_members`.
+    """
+    inv = conn.execute(
+        "SELECT * FROM invites WHERE order_code = ? ORDER BY attempt DESC LIMIT 1",
+        (order_code,),
+    ).fetchone()
+    if inv is None:
+        raise HTTPException(status_code=404, detail="order_not_found")
+
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    sub_days_input = (
+        req.subscription_days
+        if req.subscription_days is not None
+        else req.duration_days
+    )
+
+    new_sub_days = inv["subscription_days"]
+    new_mem_exp = inv["membership_expires_at"]
+    joined_at = inv["joined_at"]
+
+    if req.unlimited or (sub_days_input is not None and sub_days_input == 0):
+        new_sub_days = None
+        new_mem_exp = None
+    elif req.expires_at:
+        new_mem_exp = (
+            req.expires_at.isoformat()
+            if isinstance(req.expires_at, datetime)
+            else str(req.expires_at).strip()
+        )
+    elif req.extend_days is not None:
+        new_sub_days = (int(new_sub_days or 0) + int(req.extend_days))
+        if inv["status"] == "joined":
+            base_iso = new_mem_exp or joined_at or now_iso
+            try:
+                base_dt = datetime.fromisoformat(base_iso.replace("Z", "+00:00"))
+                if base_dt.tzinfo is None:
+                    base_dt = base_dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                base_dt = now_dt
+            if base_dt < now_dt:
+                base_dt = now_dt
+            new_mem_exp = (base_dt + timedelta(days=int(req.extend_days))).isoformat()
+        else:
+            new_mem_exp = None
+    elif sub_days_input is not None and sub_days_input > 0:
+        new_sub_days = int(sub_days_input)
+        if inv["status"] == "joined":
+            base_iso = (joined_at or now_iso) if req.from_joined_at else now_iso
+            new_mem_exp = compute_membership_expires_at(base_iso, new_sub_days)
+        else:
+            new_mem_exp = None
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="provide subscription_days, extend_days, expires_at, or unlimited=true",
+        )
+
+    with write_txn(conn) as txn:
+        txn.execute(
+            """
+            UPDATE invites
+               SET subscription_days = ?,
+                   membership_expires_at = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (new_sub_days, new_mem_exp, now_iso, inv["id"]),
+        )
+        txn.execute(
+            """
+            UPDATE order_reservations
+               SET subscription_days = ?,
+                   membership_expires_at = ?,
+                   updated_at = ?
+             WHERE order_code = ?
+            """,
+            (new_sub_days, new_mem_exp, now_iso, order_code),
+        )
+        if inv["team_id"] is not None:
+            txn.execute(
+                """
+                UPDATE team_members
+                   SET subscription_days = ?,
+                       membership_expires_at = ?,
+                       updated_at = ?
+                 WHERE team_id = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?))
+                """,
+                (new_sub_days, new_mem_exp, now_iso, inv["team_id"], inv["email"]),
+            )
+        else:
+            txn.execute(
+                """
+                UPDATE team_members
+                   SET subscription_days = ?,
+                       membership_expires_at = ?,
+                       updated_at = ?
+                 WHERE order_code = ? OR LOWER(TRIM(email)) = LOWER(TRIM(?))
+                """,
+                (new_sub_days, new_mem_exp, now_iso, order_code, inv["email"]),
+            )
+        txn.execute(
+            "INSERT INTO audit (invite_id, team_id, kind, detail) VALUES (?, ?, 'subscription_extended', ?)",
+            (
+                inv["id"],
+                inv["team_id"],
+                json.dumps(
+                    {
+                        "order_code": order_code,
+                        "email": inv["email"],
+                        "subscription_days": new_sub_days,
+                        "membership_expires_at": new_mem_exp,
+                    }
+                ),
+            ),
+        )
+
+    return {
+        "status": "ok",
+        "order_code": order_code,
+        "invite_status": inv["status"],
+        "email": inv["email"],
+        "team_id": inv["team_id"],
+        "subscription_days": new_sub_days,
+        "joined_at": joined_at,
+        "membership_expires_at": new_mem_exp,
+    }
 
 
 # =============================================================================
@@ -616,7 +806,8 @@ async def get_team_roster(
     try:
         member_rows = conn.execute(
             """
-            SELECT email, user_id, display_name, role, joined_at, first_seen_at, is_initial, order_code
+            SELECT email, user_id, display_name, role, joined_at, first_seen_at,
+                   is_initial, order_code, subscription_days, membership_expires_at
               FROM team_members
              WHERE team_id = ?
              ORDER BY
@@ -724,15 +915,27 @@ async def invite_member_to_team(
 ) -> dict:
     """Directly invite an email into a specific Canva team (`team_id`). Supports both JSON and Form bodies."""
     ctype = (request.headers.get("content-type") or "").lower()
+    sub_days_req: int | None = None
     if "application/json" in ctype:
         body = await request.json()
         parsed = DirectTeamInviteRequest(**body)
         email = str(parsed.email)
         order_code = parsed.order_code or ""
+        sub_days_req = (
+            parsed.subscription_days
+            if parsed.subscription_days is not None
+            else parsed.duration_days
+        )
     else:
         form = await request.form()
         email = str(form.get("email") or "").strip()
         order_code = str(form.get("order_code") or "").strip()
+        raw_days = form.get("subscription_days") or form.get("duration_days")
+        if raw_days is not None and str(raw_days).strip():
+            try:
+                sub_days_req = int(str(raw_days).strip())
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="invalid_subscription_days") from exc
         if not email:
             raise HTTPException(status_code=400, detail="missing_email")
 
@@ -764,12 +967,13 @@ async def invite_member_to_team(
             pass
 
     try:
-        invites.admit(
+        admit_res = invites.admit(
             conn,
             order_code=order_code,
             email=email_clean,
             attempt=1,
             pool=pool,
+            subscription_days=sub_days_req,
         )
     except AdmissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -792,7 +996,8 @@ async def invite_member_to_team(
         pass
 
     inv_row = conn.execute(
-        "SELECT status, last_error FROM invites WHERE order_code = ? ORDER BY attempt DESC LIMIT 1",
+        "SELECT status, last_error, subscription_days, joined_at, membership_expires_at "
+        "FROM invites WHERE order_code = ? ORDER BY attempt DESC LIMIT 1",
         (order_code,),
     ).fetchone()
 
@@ -805,6 +1010,9 @@ async def invite_member_to_team(
         "team_name": t["team_name"],
         "order_code": order_code,
         "email": email_clean,
+        "subscription_days": inv_row["subscription_days"] if inv_row else admit_res.get("subscription_days"),
+        "joined_at": inv_row["joined_at"] if inv_row else None,
+        "membership_expires_at": inv_row["membership_expires_at"] if inv_row else None,
         "worker_tick": worker_summary["processed"],
         "members_count": len(roster["members"]),
         "pending_count": len(roster["pending"]),
@@ -993,6 +1201,219 @@ async def remove_team_member_endpoint(
         "affected_orders": affected_orders,
         "members_count": len(roster["members"]),
         "free_seats": team_free_seats(conn, t_after),
+    }
+
+
+@router.post("/teams/{team_id}/members/expiration", tags=["Teams & Members"])
+async def update_team_member_expiration(
+    team_id: int,
+    req: MemberExpirationUpdateRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Set, extend (`extend_days`), or clear (`unlimited=true`) a member's timed subscription
+    expiration on `team_id`. Updates `team_members` and any linked `invites` / `order_reservations`.
+    """
+    t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if t is None:
+        raise HTTPException(status_code=404, detail="team_not_found")
+
+    email_norm = str(req.email).strip().lower()
+    tm = conn.execute(
+        "SELECT * FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
+        (team_id, email_norm),
+    ).fetchone()
+    if tm is None:
+        raise HTTPException(status_code=404, detail="member_not_found")
+
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    sub_days_input = (
+        req.subscription_days
+        if req.subscription_days is not None
+        else req.duration_days
+    )
+
+    new_sub_days = tm["subscription_days"]
+    new_mem_exp = tm["membership_expires_at"]
+    joined_at = tm["joined_at"] or now_iso
+
+    if req.unlimited or (sub_days_input is not None and sub_days_input == 0):
+        new_sub_days = None
+        new_mem_exp = None
+    elif req.expires_at:
+        new_mem_exp = (
+            req.expires_at.isoformat()
+            if isinstance(req.expires_at, datetime)
+            else str(req.expires_at).strip()
+        )
+    elif req.extend_days is not None:
+        new_sub_days = int(new_sub_days or 0) + int(req.extend_days)
+        base_iso = new_mem_exp or joined_at or now_iso
+        try:
+            base_dt = datetime.fromisoformat(base_iso.replace("Z", "+00:00"))
+            if base_dt.tzinfo is None:
+                base_dt = base_dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            base_dt = now_dt
+        if base_dt < now_dt:
+            base_dt = now_dt
+        new_mem_exp = (base_dt + timedelta(days=int(req.extend_days))).isoformat()
+    elif sub_days_input is not None and sub_days_input > 0:
+        new_sub_days = int(sub_days_input)
+        base_iso = joined_at if req.from_joined_at else now_iso
+        new_mem_exp = compute_membership_expires_at(base_iso, new_sub_days)
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="provide subscription_days, extend_days, expires_at, or unlimited=true",
+        )
+
+    with write_txn(conn) as txn:
+        txn.execute(
+            """
+            UPDATE team_members
+               SET subscription_days = ?,
+                   membership_expires_at = ?,
+                   updated_at = ?
+             WHERE team_id = ? AND LOWER(TRIM(email)) = ?
+            """,
+            (new_sub_days, new_mem_exp, now_iso, team_id, email_norm),
+        )
+        inv_rows = txn.execute(
+            """
+            SELECT id, order_code FROM invites
+             WHERE (team_id = ? OR team_id IS NULL OR order_code = ?)
+               AND LOWER(TRIM(email)) = ?
+               AND status = 'joined'
+            """,
+            (team_id, tm["order_code"] or "", email_norm),
+        ).fetchall()
+        for ir in inv_rows:
+            txn.execute(
+                """
+                UPDATE invites
+                   SET subscription_days = ?,
+                       membership_expires_at = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (new_sub_days, new_mem_exp, now_iso, ir["id"]),
+            )
+            txn.execute(
+                """
+                UPDATE order_reservations
+                   SET subscription_days = ?,
+                       membership_expires_at = ?,
+                       updated_at = ?
+                 WHERE order_code = ?
+                """,
+                (new_sub_days, new_mem_exp, now_iso, ir["order_code"]),
+            )
+
+    return {
+        "status": "ok",
+        "team_id": team_id,
+        "email": email_norm,
+        "order_code": tm["order_code"],
+        "subscription_days": new_sub_days,
+        "joined_at": joined_at,
+        "membership_expires_at": new_mem_exp,
+    }
+
+
+@router.get("/members/expiring", tags=["Teams & Members"])
+async def list_expiring_members(
+    within_days: int | None = Query(
+        default=None,
+        ge=0,
+        description="Filter members expiring within N days from now (omit to list all timed members).",
+    ),
+    expired_only: bool = Query(
+        default=False,
+        description="If true, only return members whose `membership_expires_at <= now`.",
+    ),
+    team_id: int | None = Query(default=None),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """List all members with timed subscriptions (`membership_expires_at IS NOT NULL`),
+    ordered by soonest expiration first, including `days_remaining` and `is_expired`.
+    """
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+
+    sql = """
+        SELECT tm.*, t.team_name, t.external_team_id, t.pool
+          FROM team_members tm
+          JOIN teams t ON t.id = tm.team_id
+         WHERE tm.membership_expires_at IS NOT NULL
+    """
+    params: list[object] = []
+    if team_id is not None:
+        sql += " AND tm.team_id = ?"
+        params.append(team_id)
+    if expired_only:
+        sql += " AND tm.membership_expires_at <= ?"
+        params.append(now_iso)
+    elif within_days is not None:
+        cutoff_iso = (now_dt + timedelta(days=int(within_days))).isoformat()
+        sql += " AND tm.membership_expires_at <= ?"
+        params.append(cutoff_iso)
+
+    sql += " ORDER BY tm.membership_expires_at ASC, tm.email ASC"
+    rows = conn.execute(sql, params).fetchall()
+
+    items = []
+    for r in rows:
+        exp_iso = r["membership_expires_at"]
+        days_rem: float | None = None
+        is_exp = False
+        if exp_iso:
+            try:
+                exp_dt = datetime.fromisoformat(str(exp_iso).replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                delta_sec = (exp_dt - now_dt).total_seconds()
+                days_rem = round(delta_sec / 86400.0, 2)
+                is_exp = delta_sec <= 0
+            except ValueError:
+                pass
+        items.append(
+            {
+                "team_id": r["team_id"],
+                "team_name": r["team_name"],
+                "external_team_id": r["external_team_id"],
+                "pool": r["pool"],
+                "email": r["email"],
+                "user_id": r["user_id"],
+                "display_name": r["display_name"],
+                "role": r["role"],
+                "order_code": r["order_code"],
+                "subscription_days": r["subscription_days"],
+                "joined_at": r["joined_at"],
+                "membership_expires_at": exp_iso,
+                "days_remaining": days_rem,
+                "is_expired": is_exp,
+            }
+        )
+    return {"members": items, "count": len(items), "as_of": now_iso}
+
+
+@router.post("/members/expire-sweep", tags=["Teams & Members"])
+async def trigger_expire_sweep(
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Immediately scan for and kick any member whose timed subscription (`membership_expires_at <= now`)
+    has expired. Also runs automatically on every background worker tick (`run_worker_tick`).
+    """
+    from worker.canva_client import HttpCanvaClient
+    from worker.reconcile import reconcile_expired_memberships
+
+    kicked = reconcile_expired_memberships(conn, HttpCanvaClient())
+    return {
+        "status": "ok",
+        "kicked_count": len(kicked),
+        "kicked": kicked,
+        "swept_at": _now(),
     }
 
 

@@ -110,6 +110,8 @@ CREATE TABLE IF NOT EXISTS order_reservations (
   released_at TEXT,
   release_reason TEXT,
   cancel_requested INTEGER NOT NULL DEFAULT 0,
+  subscription_days INTEGER,               -- optional membership duration in days counted from joined_at (NULL = unlimited)
+  membership_expires_at TEXT,              -- UTC ISO-8601 when membership expires and user is auto-kicked
 
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT
@@ -143,6 +145,8 @@ CREATE TABLE IF NOT EXISTS invites (
   invited_at TEXT,
   expires_at TEXT,
   joined_at TEXT,
+  subscription_days INTEGER,               -- optional membership duration in days counted from joined_at (NULL = unlimited)
+  membership_expires_at TEXT,              -- UTC ISO-8601 when membership expires and user is auto-kicked
   vanished_at TEXT,
   review_started_at TEXT,
   closed_at TEXT,
@@ -269,6 +273,12 @@ CREATE TABLE IF NOT EXISTS team_members (
   first_seen_at TEXT,
   is_initial INTEGER DEFAULT 0,
   order_code TEXT,
+  subscription_days INTEGER,
+  membership_expires_at TEXT,
   updated_at TEXT,
   PRIMARY KEY (team_id, email)
 );
+
+CREATE INDEX IF NOT EXISTS idx_team_members_expires
+ON team_members(membership_expires_at)
+WHERE membership_expires_at IS NOT NULL;

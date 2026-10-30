@@ -26,6 +26,7 @@ from app.db.connection import bump_inventory_revision, write_txn
 from app.schemas.events import EventType, FailureReason
 from app.security.session_crypto import SessionCryptoError, decrypt_cookies_dict
 from app.service import outbox
+from app.service.invites import compute_membership_expires_at
 from app.service.stock import fulfill_hold, release_hold, team_free_seats
 from sheets.sync import hash_member_email
 from worker.canva_client import CanvaClientProtocol, TeamSnapshot
@@ -75,6 +76,8 @@ def sync_team_members_in_txn(
             first_seen_at TEXT,
             is_initial INTEGER DEFAULT 0,
             order_code TEXT,
+            subscription_days INTEGER,
+            membership_expires_at TEXT,
             updated_at TEXT,
             PRIMARY KEY (team_id, email)
         )
@@ -94,8 +97,8 @@ def sync_team_members_in_txn(
             continue
         seen_emails.add(m_email)
         inv_row = txn.execute(
-            "SELECT id, order_code, joined_at, status FROM invites "
-            "WHERE LOWER(TRIM(email)) = ? ORDER BY id DESC LIMIT 1",
+            "SELECT id, order_code, invited_at, joined_at, status, subscription_days, membership_expires_at "
+            "FROM invites WHERE LOWER(TRIM(email)) = ? ORDER BY id DESC LIMIT 1",
             (m_email,),
         ).fetchone()
 
@@ -107,23 +110,35 @@ def sync_team_members_in_txn(
 
         inv_j_at = inv_row["joined_at"] if (inv_row and inv_row["joined_at"]) else None
         oc = inv_row["order_code"] if inv_row else None
+        inv_sub_days = inv_row["subscription_days"] if inv_row else None
+        inv_mem_exp = inv_row["membership_expires_at"] if inv_row else None
 
         if (
             inv_row
             and inv_row["status"] == "joined"
             and canva_j_at
-            and (not inv_row["joined_at"] or str(canva_j_at) < str(inv_row["joined_at"]))
+            and (
+                not inv_row["joined_at"]
+                or (
+                    not inv_sub_days
+                    and str(canva_j_at) < str(inv_row["joined_at"])
+                )
+            )
         ):
             txn.execute(
                 "UPDATE invites SET joined_at = ?, updated_at = ? WHERE id = ?",
                 (canva_j_at, now_iso, inv_row["id"]),
             )
+            inv_j_at = canva_j_at
 
         if m_email in existing_map:
             rec = existing_map[m_email]
             prev_j_at = rec.get("joined_at") or inv_j_at
             if canva_j_at and prev_j_at:
-                j_at = canva_j_at if str(canva_j_at) <= str(prev_j_at) else prev_j_at
+                if inv_sub_days and inv_row and inv_row["invited_at"] and str(canva_j_at) < str(inv_row["invited_at"]):
+                    j_at = prev_j_at
+                else:
+                    j_at = canva_j_at if str(canva_j_at) <= str(prev_j_at) else prev_j_at
             else:
                 j_at = (
                     canva_j_at
@@ -132,6 +147,10 @@ def sync_team_members_in_txn(
                 )
             final_oc = oc or rec.get("order_code")
             init_flag = 0 if j_at else rec.get("is_initial", 0)
+            sub_days = inv_sub_days if inv_sub_days is not None else rec.get("subscription_days")
+            mem_exp = rec.get("membership_expires_at") or inv_mem_exp
+            if not mem_exp and sub_days and j_at:
+                mem_exp = compute_membership_expires_at(j_at, sub_days)
             txn.execute(
                 """
                 UPDATE team_members
@@ -141,6 +160,8 @@ def sync_team_members_in_txn(
                        joined_at = ?,
                        is_initial = ?,
                        order_code = ?,
+                       subscription_days = ?,
+                       membership_expires_at = ?,
                        updated_at = ?
                  WHERE team_id = ? AND email = ?
                 """,
@@ -151,6 +172,8 @@ def sync_team_members_in_txn(
                     j_at,
                     init_flag,
                     final_oc,
+                    sub_days,
+                    mem_exp,
                     now_iso,
                     team_id,
                     m_email,
@@ -160,9 +183,14 @@ def sync_team_members_in_txn(
             m["first_seen_at"] = rec.get("first_seen_at")
             m["is_initial"] = init_flag
             m["order_code"] = final_oc
+            m["subscription_days"] = sub_days
+            m["membership_expires_at"] = mem_exp
         else:
             if canva_j_at or inv_j_at:
-                j_at = canva_j_at or inv_j_at
+                if inv_sub_days and inv_j_at:
+                    j_at = inv_j_at
+                else:
+                    j_at = canva_j_at or inv_j_at
                 init_flag = 0
             elif inv_row and inv_row["status"] == "joined":
                 j_at = now_iso
@@ -174,11 +202,19 @@ def sync_team_members_in_txn(
                 j_at = now_iso
                 init_flag = 0
 
+            sub_days = inv_sub_days
+            mem_exp = inv_mem_exp or (
+                compute_membership_expires_at(j_at, sub_days)
+                if (sub_days and j_at)
+                else None
+            )
+
             txn.execute(
                 """
                 INSERT INTO team_members
-                    (team_id, email, user_id, display_name, role, joined_at, first_seen_at, is_initial, order_code, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (team_id, email, user_id, display_name, role, joined_at, first_seen_at,
+                     is_initial, order_code, subscription_days, membership_expires_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(team_id, email) DO UPDATE SET
                     user_id = COALESCE(excluded.user_id, team_members.user_id),
                     display_name = COALESCE(excluded.display_name, team_members.display_name),
@@ -189,6 +225,8 @@ def sync_team_members_in_txn(
                         ELSE team_members.is_initial
                     END,
                     order_code = COALESCE(excluded.order_code, team_members.order_code),
+                    subscription_days = COALESCE(excluded.subscription_days, team_members.subscription_days),
+                    membership_expires_at = COALESCE(excluded.membership_expires_at, team_members.membership_expires_at),
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -201,6 +239,8 @@ def sync_team_members_in_txn(
                     now_iso,
                     init_flag,
                     oc,
+                    sub_days,
+                    mem_exp,
                     now_iso,
                 ),
             )
@@ -208,6 +248,24 @@ def sync_team_members_in_txn(
             m["first_seen_at"] = now_iso
             m["is_initial"] = init_flag
             m["order_code"] = oc
+            m["subscription_days"] = sub_days
+            m["membership_expires_at"] = mem_exp
+
+        if (
+            inv_row
+            and inv_row["status"] == "joined"
+            and mem_exp
+            and not inv_row["membership_expires_at"]
+        ):
+            txn.execute(
+                "UPDATE invites SET membership_expires_at = ?, updated_at = ? WHERE id = ?",
+                (mem_exp, now_iso, inv_row["id"]),
+            )
+            if oc:
+                txn.execute(
+                    "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                    (mem_exp, now_iso, oc),
+                )
 
     if seen_emails:
         for old_email in existing_map:
@@ -251,7 +309,7 @@ def _update_team_snapshot_in_txn(
             team_id,
         ),
     )
-    if snap.member_details or snap.member_join_dates:
+    if snap.member_details or snap.member_join_dates or snap.members:
         details = snap.member_details or [
             {"email": m, "joined_at": snap.member_join_dates.get(m.strip().lower())}
             for m in snap.members
@@ -712,13 +770,17 @@ def reconcile_active_invites(
         # 1. Joined check (applies to both `invited` and `vanished`)
         if email in members_norm:
             joined_ts = snap.member_join_dates.get(email) or now_iso
+            if inv["invited_at"] and str(joined_ts) < str(inv["invited_at"]):
+                joined_ts = now_iso
+            sub_days = inv["subscription_days"]
+            mem_exp_iso = compute_membership_expires_at(joined_ts, sub_days)
             with write_txn(conn) as txn:
-                _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                 txn.execute(
                     """
                     UPDATE invites
                        SET status = 'joined',
                            joined_at = ?,
+                           membership_expires_at = ?,
                            last_error = NULL,
                            operation_kind = NULL,
                            lease_until = NULL,
@@ -727,8 +789,25 @@ def reconcile_active_invites(
                            updated_at = ?
                      WHERE id = ?
                     """,
-                    (joined_ts, now_iso, now_iso, inv["id"]),
+                    (joined_ts, mem_exp_iso, now_iso, now_iso, inv["id"]),
                 )
+                if mem_exp_iso:
+                    txn.execute(
+                        "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                        (mem_exp_iso, now_iso, order_code),
+                    )
+                _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+                if sub_days or mem_exp_iso:
+                    txn.execute(
+                        """
+                        UPDATE team_members
+                           SET subscription_days = COALESCE(?, subscription_days),
+                               membership_expires_at = COALESCE(?, membership_expires_at),
+                               updated_at = ?
+                         WHERE team_id = ? AND LOWER(TRIM(email)) = ?
+                        """,
+                        (sub_days, mem_exp_iso, now_iso, team_id, email),
+                    )
             fulfill_hold(conn, order_code)
             outbox.emit(
                 conn,
@@ -739,6 +818,14 @@ def reconcile_active_invites(
                 invite_round=invite_round,
                 email=email,
                 team_ref=str(team_id),
+                detail=(
+                    {
+                        "subscription_days": sub_days,
+                        "membership_expires_at": mem_exp_iso,
+                    }
+                    if sub_days
+                    else None
+                ),
             )
             outcomes.append({"order_code": order_code, "outcome": "joined"})
             continue
@@ -783,21 +870,29 @@ def reconcile_active_invites(
                 client.delete_invite(brand, email, cookies)
                 after_snap = client.scan_team(brand, cookies)
                 if email in {m.strip().lower() for m in after_snap.members}:
+                    sub_days = inv["subscription_days"]
+                    mem_exp_iso = compute_membership_expires_at(now_iso, sub_days)
                     with write_txn(conn) as txn:
-                        _update_team_snapshot_in_txn(txn, team_id, after_snap, now_iso)
                         txn.execute(
                             """
                             UPDATE invites
                                SET status = 'joined',
                                    joined_at = ?,
+                                   membership_expires_at = ?,
                                    operation_kind = NULL,
                                    lease_until = NULL,
                                    worker_id = NULL,
                                    updated_at = ?
                              WHERE id = ?
                             """,
-                            (now_iso, now_iso, inv["id"]),
+                            (now_iso, mem_exp_iso, now_iso, inv["id"]),
                         )
+                        if mem_exp_iso:
+                            txn.execute(
+                                "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                                (mem_exp_iso, now_iso, order_code),
+                            )
+                        _update_team_snapshot_in_txn(txn, team_id, after_snap, now_iso)
                     fulfill_hold(conn, order_code)
                     outbox.emit(
                         conn,
@@ -808,6 +903,14 @@ def reconcile_active_invites(
                         invite_round=invite_round,
                         email=email,
                         team_ref=str(team_id),
+                        detail=(
+                            {
+                                "subscription_days": sub_days,
+                                "membership_expires_at": mem_exp_iso,
+                            }
+                            if sub_days
+                            else None
+                        ),
                     )
                     outcomes.append({"order_code": order_code, "outcome": "joined_during_revoke"})
                     continue
@@ -1041,22 +1144,30 @@ def reconcile_cancel_requests(
 
                 if email in members_norm:
                     # Customer joined before cancel could complete -> fulfill, block refund!
+                    sub_days = latest["subscription_days"] if latest else None
+                    mem_exp_iso = compute_membership_expires_at(now_iso, sub_days)
                     with write_txn(conn) as txn:
-                        _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                         if latest is not None:
                             txn.execute(
                                 """
                                 UPDATE invites
                                    SET status = 'joined',
                                        joined_at = ?,
+                                       membership_expires_at = ?,
                                        operation_kind = NULL,
                                        lease_until = NULL,
                                        worker_id = NULL,
                                        updated_at = ?
                                  WHERE id = ?
                                 """,
-                                (now_iso, now_iso, latest["id"]),
+                                (now_iso, mem_exp_iso, now_iso, latest["id"]),
                             )
+                            if mem_exp_iso:
+                                txn.execute(
+                                    "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                                    (mem_exp_iso, now_iso, order_code),
+                                )
+                        _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                     fulfill_hold(conn, order_code)
                     outbox.emit(
                         conn,
@@ -1067,6 +1178,14 @@ def reconcile_cancel_requests(
                         invite_round=latest["invite_round"] if latest else None,
                         email=email,
                         team_ref=str(team_id),
+                        detail=(
+                            {
+                                "subscription_days": sub_days,
+                                "membership_expires_at": mem_exp_iso,
+                            }
+                            if sub_days
+                            else None
+                        ),
                     )
                     results.append({"order_code": order_code, "outcome": "joined_instead_of_cancelled"})
                     continue
@@ -1170,22 +1289,30 @@ def recover_stale_leases(
             cand_round = inv["candidate_round"] or 1
 
             if email in members_norm and has_intent:
+                sub_days = inv["subscription_days"]
+                mem_exp_iso = compute_membership_expires_at(now_iso, sub_days)
                 with write_txn(conn) as txn:
-                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                     txn.execute(
                         """
                         UPDATE invites
                            SET status = 'joined',
                                invite_round = COALESCE(invite_round, ?),
                                joined_at = ?,
+                               membership_expires_at = ?,
                                operation_kind = NULL,
                                lease_until = NULL,
                                worker_id = NULL,
                                updated_at = ?
                          WHERE id = ?
                         """,
-                        (cand_round, now_iso, now_iso, inv["id"]),
+                        (cand_round, now_iso, mem_exp_iso, now_iso, inv["id"]),
                     )
+                    if mem_exp_iso:
+                        txn.execute(
+                            "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                            (mem_exp_iso, now_iso, order_code),
+                        )
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                 fulfill_hold(conn, order_code)
                 outbox.emit(
                     conn,
@@ -1196,6 +1323,14 @@ def recover_stale_leases(
                     invite_round=cand_round,
                     email=email,
                     team_ref=str(team_id),
+                    detail=(
+                        {
+                            "subscription_days": sub_days,
+                            "membership_expires_at": mem_exp_iso,
+                        }
+                        if sub_days
+                        else None
+                    ),
                 )
                 recovered.append({"order_code": order_code, "outcome": "recovered_joined"})
 
@@ -1299,21 +1434,29 @@ def recover_stale_leases(
 
         elif inv["status"] == "revoking":
             if email in members_norm:
+                sub_days = inv["subscription_days"]
+                mem_exp_iso = compute_membership_expires_at(now_iso, sub_days)
                 with write_txn(conn) as txn:
-                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                     txn.execute(
                         """
                         UPDATE invites
                            SET status = 'joined',
                                joined_at = ?,
+                               membership_expires_at = ?,
                                operation_kind = NULL,
                                lease_until = NULL,
                                worker_id = NULL,
                                updated_at = ?
                          WHERE id = ?
                         """,
-                        (now_iso, now_iso, inv["id"]),
+                        (now_iso, mem_exp_iso, now_iso, inv["id"]),
                     )
+                    if mem_exp_iso:
+                        txn.execute(
+                            "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                            (mem_exp_iso, now_iso, order_code),
+                        )
+                    _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
                 fulfill_hold(conn, order_code)
                 outbox.emit(
                     conn,
@@ -1324,6 +1467,14 @@ def recover_stale_leases(
                     invite_round=inv["invite_round"],
                     email=email,
                     team_ref=str(team_id),
+                    detail=(
+                        {
+                            "subscription_days": sub_days,
+                            "membership_expires_at": mem_exp_iso,
+                        }
+                        if sub_days
+                        else None
+                    ),
                 )
                 recovered.append({"order_code": order_code, "outcome": "revoking_recovered_joined"})
             else:
@@ -1369,4 +1520,251 @@ def recover_stale_leases(
                 recovered.append({"order_code": order_code, "outcome": "revoking_recovered_expired"})
 
     return recovered
+
+
+def reconcile_expired_memberships(
+    conn: sqlite3.Connection,
+    client: CanvaClientProtocol,
+    *,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Automatically kick members whose timed subscription (`membership_expires_at`) has elapsed.
+
+    Checks both `invites` (`status = 'joined'`) and `team_members` where
+    `membership_expires_at IS NOT NULL` and `membership_expires_at <= now`:
+      - Never removes OWNER/ADMIN (`role` in `('A', 'OWNER', 'ADMIN')` or account `owner_email`).
+      - Calls `client.remove_member(brand, cookies, user_id=..., email=...)` if still in the team.
+      - Transitions `invites.status` from `'joined'` to `'closed'` (`last_error = 'subscription_expired'`).
+      - Releases `order_reservations` (`release_reason = 'subscription_expired'`), freeing the seat.
+      - Removes the row from `team_members`, emits `membership.closed`, and logs an audit entry.
+    """
+    now_dt = now or _now_dt()
+    now_iso = now_dt.isoformat()
+
+    expired_invites = conn.execute(
+        """
+        SELECT * FROM invites
+         WHERE status = 'joined'
+           AND membership_expires_at IS NOT NULL
+           AND membership_expires_at <= ?
+         ORDER BY id ASC
+        """,
+        (now_iso,),
+    ).fetchall()
+
+    expired_members = conn.execute(
+        """
+        SELECT * FROM team_members
+         WHERE membership_expires_at IS NOT NULL
+           AND membership_expires_at <= ?
+         ORDER BY team_id ASC, email ASC
+        """,
+        (now_iso,),
+    ).fetchall()
+
+    candidates: dict[tuple[int, str], dict] = {}
+    for inv in expired_invites:
+        if inv["team_id"] is None:
+            continue
+        key = (int(inv["team_id"]), inv["email"].strip().lower())
+        candidates[key] = {
+            "team_id": int(inv["team_id"]),
+            "email": inv["email"].strip().lower(),
+            "invite": inv,
+            "member": None,
+        }
+
+    for tm in expired_members:
+        key = (int(tm["team_id"]), tm["email"].strip().lower())
+        if key in candidates:
+            candidates[key]["member"] = tm
+        else:
+            inv_match = conn.execute(
+                """
+                SELECT * FROM invites
+                 WHERE team_id = ? AND LOWER(TRIM(email)) = ? AND status = 'joined'
+                 ORDER BY id DESC LIMIT 1
+                """,
+                (tm["team_id"], tm["email"].strip().lower()),
+            ).fetchone()
+            candidates[key] = {
+                "team_id": int(tm["team_id"]),
+                "email": tm["email"].strip().lower(),
+                "invite": inv_match,
+                "member": tm,
+            }
+
+    kicked: list[dict] = []
+
+    for (team_id, email), item in candidates.items():
+        inv = item["invite"]
+        tm = item["member"]
+        if tm is None:
+            tm = conn.execute(
+                "SELECT * FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
+                (team_id, email),
+            ).fetchone()
+
+        team = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        if team is None:
+            continue
+
+        acc = conn.execute(
+            "SELECT owner_email FROM accounts WHERE id = ?", (team["account_id"],)
+        ).fetchone()
+        owner_norm = (acc["owner_email"] if acc and acc["owner_email"] else "").strip().lower()
+        role_upper = str((tm["role"] if tm else "") or "").upper()
+        if role_upper in ("A", "OWNER", "ADMIN") or (owner_norm and email == owner_norm):
+            continue
+
+        brand = _brand_for_team(team)
+        cookies = _load_account_cookies(conn, team["account_id"])
+        try:
+            snap = client.scan_team(brand, cookies)
+        except Exception as exc:
+            kicked.append(
+                {
+                    "team_id": team_id,
+                    "email": email,
+                    "order_code": inv["order_code"] if inv else (tm["order_code"] if tm else None),
+                    "outcome": "scan_error",
+                    "error": str(exc),
+                }
+            )
+            continue
+
+        members_norm = {m.strip().lower() for m in snap.members}
+        user_id = (tm["user_id"] if tm and tm["user_id"] else None)
+        if not user_id and snap.member_details:
+            for d in snap.member_details:
+                if (d.get("email") or "").strip().lower() == email and d.get("user_id"):
+                    user_id = d["user_id"]
+                    break
+
+        if email in members_norm:
+            try:
+                ok = client.remove_member(brand, cookies, user_id=user_id, email=email)
+                if not ok:
+                    kicked.append(
+                        {
+                            "team_id": team_id,
+                            "email": email,
+                            "order_code": inv["order_code"] if inv else (tm["order_code"] if tm else None),
+                            "outcome": "remove_error",
+                            "error": "canva_remove_member_returned_false",
+                        }
+                    )
+                    continue
+                snap = client.scan_team(brand, cookies)
+            except Exception as exc:
+                kicked.append(
+                    {
+                        "team_id": team_id,
+                        "email": email,
+                        "order_code": inv["order_code"] if inv else (tm["order_code"] if tm else None),
+                        "outcome": "remove_error",
+                        "error": str(exc),
+                    }
+                )
+                continue
+
+        order_code = (
+            inv["order_code"]
+            if inv
+            else (tm["order_code"] if tm and tm["order_code"] else f"DIRECT-{team_id}-{email}")
+        )
+        sub_days = (
+            inv["subscription_days"]
+            if inv and inv["subscription_days"] is not None
+            else (tm["subscription_days"] if tm else None)
+        )
+        joined_at = (
+            inv["joined_at"]
+            if inv and inv["joined_at"]
+            else (tm["joined_at"] if tm else None)
+        )
+        mem_exp = (
+            inv["membership_expires_at"]
+            if inv and inv["membership_expires_at"]
+            else (tm["membership_expires_at"] if tm else None)
+        )
+
+        with write_txn(conn) as txn:
+            _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+            txn.execute(
+                "DELETE FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
+                (team_id, email),
+            )
+            if inv is not None:
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'closed',
+                           closed_at = ?,
+                           last_error = 'subscription_expired',
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (now_iso, now_iso, inv["id"]),
+                )
+            txn.execute(
+                """
+                INSERT INTO audit (account_id, team_id, invite_id, kind, detail)
+                VALUES (?, ?, ?, 'membership_expired_kick', ?)
+                """,
+                (
+                    team["account_id"],
+                    team_id,
+                    inv["id"] if inv else None,
+                    json.dumps(
+                        {
+                            "team_id": team_id,
+                            "external_team_id": team["external_team_id"],
+                            "email": email,
+                            "user_id": user_id,
+                            "order_code": inv["order_code"] if inv else (tm["order_code"] if tm else None),
+                            "subscription_days": sub_days,
+                            "joined_at": joined_at,
+                            "membership_expires_at": mem_exp,
+                            "kicked_at": now_iso,
+                        }
+                    ),
+                ),
+            )
+
+        if inv is not None or (tm is not None and tm["order_code"]):
+            release_hold(conn, order_code, "subscription_expired")
+
+        outbox.emit(
+            conn,
+            EventType.MEMBERSHIP_CLOSED,
+            order_code,
+            pool=inv["pool"] if inv else team["pool"],
+            attempt=inv["attempt"] if inv else None,
+            invite_round=inv["invite_round"] if inv else None,
+            email=email,
+            team_ref=str(team_id),
+            detail={
+                "reason": "subscription_expired",
+                "subscription_days": sub_days,
+                "joined_at": joined_at,
+                "membership_expires_at": mem_exp,
+                "kicked_at": now_iso,
+            },
+        )
+        kicked.append(
+            {
+                "team_id": team_id,
+                "email": email,
+                "order_code": inv["order_code"] if inv else (tm["order_code"] if tm else None),
+                "subscription_days": sub_days,
+                "joined_at": joined_at,
+                "membership_expires_at": mem_exp,
+                "kicked_at": now_iso,
+                "outcome": "expired_kicked",
+            }
+        )
+
+    return kicked
+
 

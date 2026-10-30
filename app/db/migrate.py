@@ -46,6 +46,29 @@ def _current_version(conn: sqlite3.Connection) -> int:
     return row[0] or 0
 
 
+def _ensure_timed_membership_columns(conn: sqlite3.Connection) -> None:
+    """Idempotently add timed-membership columns (`subscription_days`, `membership_expires_at`)
+    to `order_reservations`, `invites`, and `team_members` on pre-existing databases.
+    """
+    for table, col_defs in (
+        ("order_reservations", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
+        ("invites", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
+        ("team_members", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
+    ):
+        existing_cols = {
+            r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if not existing_cols:
+            continue
+        for col_name, col_type in col_defs:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_team_members_expires "
+        "ON team_members(membership_expires_at) WHERE membership_expires_at IS NOT NULL"
+    )
+
+
 def apply_schema(conn: sqlite3.Connection) -> int:
     """Apply every migration newer than the DB's current version.
 
@@ -62,6 +85,7 @@ def apply_schema(conn: sqlite3.Connection) -> int:
             (version, datetime.now(timezone.utc).isoformat()),
         )
         current = version
+    _ensure_timed_membership_columns(conn)
     return current
 
 

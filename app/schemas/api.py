@@ -35,6 +35,16 @@ class InviteCreateRequest(BaseModel):
     user_ref: str | None = None
     pool: str
     run_immediately: bool = False
+    subscription_days: int | None = Field(
+        default=None,
+        ge=1,
+        description="Số ngày sử dụng tính từ lúc user vào team (joined_at). Để trống = vĩnh viễn hoặc theo CANVA_DEFAULT_SUBSCRIPTION_DAYS.",
+    )
+    duration_days: int | None = Field(
+        default=None,
+        ge=1,
+        description="Alias của subscription_days.",
+    )
 
 
 class SessionImportRequest(BaseModel):
@@ -73,6 +83,48 @@ class DirectTeamInviteRequest(BaseModel):
     email: EmailStr
     order_code: str | None = None
     role: str = "B"
+    subscription_days: int | None = Field(default=None, ge=1)
+    duration_days: int | None = Field(default=None, ge=1)
+
+
+class MemberExpirationUpdateRequest(BaseModel):
+    """POST /v1/teams/{team_id}/members/expiration body."""
+
+    email: str
+    subscription_days: int | None = Field(
+        default=None,
+        ge=0,
+        description="Đặt thời hạn N ngày tính từ joined_at (hoặc từ hiện tại nếu from_joined_at=False). Đặt 0 để thành vĩnh viễn.",
+    )
+    duration_days: int | None = Field(default=None, ge=0)
+    extend_days: int | None = Field(
+        default=None,
+        ge=1,
+        description="Cộng thêm N ngày vào hạn hiện tại (hoặc tính từ hiện tại nếu chưa có hạn / đã quá hạn).",
+    )
+    expires_at: datetime | None = Field(
+        default=None,
+        description="Đặt trực tiếp thời điểm hết hạn (UTC ISO-8601).",
+    )
+    from_joined_at: bool = Field(
+        default=True,
+        description="Nếu dùng subscription_days: True = tính từ lúc user vào team (joined_at), False = tính từ thời điểm hiện tại.",
+    )
+    unlimited: bool = Field(
+        default=False,
+        description="True = xoá giới hạn ngày (thành viên vĩnh viễn, không tự động kick).",
+    )
+
+
+class OrderExtendRequest(BaseModel):
+    """POST /v1/invites/{order_code}/extend body."""
+
+    subscription_days: int | None = Field(default=None, ge=0)
+    duration_days: int | None = Field(default=None, ge=0)
+    extend_days: int | None = Field(default=None, ge=1)
+    expires_at: datetime | None = None
+    from_joined_at: bool = True
+    unlimited: bool = False
 
 
 class ManualResolveRequest(BaseModel):
@@ -100,6 +152,7 @@ class InviteCreateResponse(BaseModel):
     service_accepted_at: datetime | None
     accepted_revision: int | None
     wait_reason: str | None
+    subscription_days: int | None = None
 
 
 class ReservationView(BaseModel):
@@ -115,6 +168,8 @@ class ReservationView(BaseModel):
     accepted_revision: int | None
     team_ref: str | None
     release_reason: str | None
+    subscription_days: int | None = None
+    membership_expires_at: datetime | None = None
 
 
 class InviteDetailResponse(BaseModel):
@@ -126,6 +181,9 @@ class InviteDetailResponse(BaseModel):
     invite_round: int | None
     email: str | None
     pool: str
+    subscription_days: int | None = None
+    joined_at: datetime | None = None
+    membership_expires_at: datetime | None = None
     reservation: ReservationView
     history: list[dict]
 
@@ -135,6 +193,8 @@ class ReinviteRequest(BaseModel):
 
     email: EmailStr
     attempt: int = Field(ge=1)
+    subscription_days: int | None = Field(default=None, ge=1)
+    duration_days: int | None = Field(default=None, ge=1)
 
 
 class CancelRequest(BaseModel):

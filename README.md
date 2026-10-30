@@ -119,27 +119,31 @@ Mọi endpoint dưới `/v1/*` (trừ `GET /v1/health` và `GET /v1/healthz`) đ
 | `POST /v1/teams` | Tạo mới hoặc cập nhật Team Canva (`account_id`, `external_team_id`, `team_name`, `pool`, `capacity_detected`). |
 | `POST /v1/teams/scan-all` | Quét đồng bộ trực tiếp toàn bộ Team từ Canva (`capacity_detected`, `members_count`, `pending_count`, `free_seats`). |
 | `POST /v1/teams/{team_id}/scan` | Quét đồng bộ trực tiếp 1 Team chỉ định từ Canva và trả về `roster` mới nhất. |
-| `GET /v1/teams/{team_id}/roster` | Xem danh sách chi tiết `members` (`email`, `user_id`, `display_name`, `role`, `joined_at`, `order_code`) và `pending` invitations. (Alias: `GET /v1/teams/{team_id}/members`). |
+| `GET /v1/teams/{team_id}/roster` | Xem danh sách chi tiết `members` (`email`, `user_id`, `display_name`, `role`, `joined_at`, `order_code`, `subscription_days`, `membership_expires_at`) và `pending` invitations. (Alias: `GET /v1/teams/{team_id}/members`). |
 | `POST /v1/teams/{team_id}/ops-pause` | Bật/tắt tạm dừng vận hành Team (`{"ops_paused": true/false, "reason": "..."}`). Cập nhật tức thì số ghế trống của Pool. |
-| `POST /v1/teams/{team_id}/invite` | Mời trực tiếp 1 email vào đúng `team_id` chỉ định (`{"email": "...", "role": "B"|"C"}`), chạy gửi lời mời ngay và trả về trạng thái `accepted`, `pending_count`, `pending`. |
+| `POST /v1/teams/{team_id}/invite` | Mời trực tiếp 1 email vào đúng `team_id` chỉ định (`{"email": "...", "role": "B"|"C", "subscription_days": 30}`), chạy gửi lời mời ngay và trả về trạng thái `accepted`, `pending_count`, `pending`. |
 | `POST /v1/teams/{team_id}/pending/delete` | Thu hồi lời mời đang chờ (`pending`) của một email (`{"email": "..."}`) trực tiếp trên Canva, đồng thời hủy đơn đang chờ và giải phóng ghế giữ. |
 | `POST /v1/teams/{team_id}/members/remove` | Xóa thành viên đã vào Team (`{"email": "..."}` hoặc `{"user_id": "U..."}`) khỏi Canva, xóa khỏi bảng `team_members`, hủy đơn `joined` tương ứng và giải phóng ghế. |
+| `POST /v1/teams/{team_id}/members/expiration` | Đặt hạn mới (`subscription_days`), gia hạn cộng dồn (`extend_days`), đặt mốc thời gian cụ thể (`expires_at`), hoặc chuyển thành vĩnh viễn (`unlimited: true`) cho một thành viên trong Team. |
+| `GET /v1/members/expiring` | Liệt kê tất cả thành viên có thời hạn (`?within_days=7` hoặc `?expired_only=true&team_id=...`), sắp xếp theo hạn gần nhất kèm `days_remaining` và `is_expired`. |
+| `POST /v1/members/expire-sweep` | Quét và tự động kick ngay lập tức mọi thành viên đã hết hạn (`membership_expires_at <= now`) khỏi Canva Team (cũng chạy tự động ở mỗi chu kỳ `worker.runner`). |
 
 ### 3.5. Nhóm D — Kho Ghế & Đơn Hàng Lời Mời (`/v1/stock`, `/v1/invites`)
 | Method & Path | Mô tả |
 |---|---|
 | `GET /v1/stock?pool=canva_default` | Trả về số ghế trống khả dụng (`available`), thời điểm đọc (`as_of`) và `inventory_revision`. |
-| `POST /v1/invites` | Tạo đơn mời mới kèm header `Idempotency-Key`. Giữ ghế (`hold_state="held"`) và xếp hàng đợi. Nếu truyền `"run_immediately": true`, hệ thống gửi lời mời Canva ngay trong request và trả về `status: "invited"`. |
+| `POST /v1/invites` | Tạo đơn mời mới kèm header `Idempotency-Key`. Hỗ trợ truyền `"subscription_days": 30` (hoặc số ngày bất kỳ: `7`, `30`, `90`, `365`; chỉ bắt đầu tính giờ đếm ngược từ thời điểm khách thực sự bấm chấp nhận vào Team `joined_at`). Nếu truyền `"run_immediately": true`, hệ thống gửi lời mời Canva ngay trong request. |
 | `GET /v1/invites` | Danh sách đơn mời (lọc theo `status`, `pool`, `q`, `limit`, `reveal=true` để hiển thị email đầy đủ thay vì `email_masked`). |
-| `GET /v1/invites/{order_code}` | Chi tiết trạng thái đơn hàng, thông tin giữ ghế (`reservation`) và lịch sử các lần gửi (`history`). |
-| `POST /v1/invites/{order_code}/reinvite` | Yêu cầu gửi lại lời mời cho đơn hàng đã hết hạn (`expired`). |
+| `GET /v1/invites/{order_code}` | Chi tiết trạng thái đơn hàng (`subscription_days`, `joined_at`, `membership_expires_at`), thông tin giữ ghế (`reservation`) và lịch sử các lần gửi (`history`). |
+| `POST /v1/invites/{order_code}/reinvite` | Yêu cầu gửi lại lời mời cho đơn hàng đã hết hạn (`expired`), tự động kế thừa `subscription_days` của đơn. |
+| `POST /v1/invites/{order_code}/extend` | Gia hạn thêm ngày (`{"extend_days": 30}`), đặt lại số ngày gói (`{"subscription_days": 60}`) hoặc mở vĩnh viễn (`{"unlimited": true}`) theo mã đơn hàng `order_code`. |
 | `POST /v1/invites/{order_code}/cancel` | Hủy đơn hàng (`{"reason": "...", "pool": "canva_default"}`) và giải phóng ghế giữ. |
 | `POST /v1/invites/{order_code}/resolve` | Admin xác nhận thủ công kết quả đơn (`{"resolution": "joined" | "not_joined_expired", "note": "..."}`). |
 
 ### 3.6. Nhóm E — Luồng Sự Kiện Outbox (`/v1/events`)
 | Method & Path | Mô tả |
 |---|---|
-| `GET /v1/events?after=0&limit=100` | Đọc luồng sự kiện Outbox theo thứ tự tăng dần `seq` (`invite.accepted`, `invite.sent`, `invite.joined`, `invite.expired`, `invite.failed`, `invite.cancelled`, `inventory.changed`). Hỗ trợ gửi kèm header `X-Canva-Ack-Seq: <seq>` để xác nhận mốc đã xử lý. |
+| `GET /v1/events?after=0&limit=100` | Đọc luồng sự kiện Outbox theo thứ tự tăng dần `seq` (`invite.accepted`, `invite.sent`, `invite.joined`, `invite.expired`, `invite.failed`, `invite.cancelled`, `membership.closed`, `inventory.changed`). Hỗ trợ gửi kèm header `X-Canva-Ack-Seq: <seq>` để xác nhận mốc đã xử lý. |
 
 ---
 
@@ -209,7 +213,7 @@ python -m venv .venv
 
 ## 6. Kiểm Thử Tự Động (Automated Test Suite)
 
-Chạy toàn bộ **129 bài kiểm thử** (Unit, Integration, Castle `"B"` & Fingerprint `"F"` bit-exact roundtrip, Cookie Parser, Session Crypto, Headless API `/v1/*`, và Worker Reconcile):
+Chạy toàn bộ **132 bài kiểm thử** (Unit, Integration, Castle `"B"` & Fingerprint `"F"` bit-exact roundtrip, Cookie Parser, Session Crypto, Headless API `/v1/*`, Timed Membership & Auto-Kick, và Worker Reconcile):
 
 ```powershell
 .\.venv\Scripts\pytest.exe -v
