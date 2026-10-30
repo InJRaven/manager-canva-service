@@ -498,9 +498,12 @@ _ADMIN_HTML = """<!DOCTYPE html>
       const [orderStatusFilter, setOrderStatusFilter] = useState('ALL');
       const [teamSearch, setTeamSearch] = useState('');
 
-      // Roster Modal
-      const [rosterModal, setRosterModal] = useState({ open: false, team: null, members: [], loading: false });
+      // Roster Modal & Direct Team Invite
+      const [rosterModal, setRosterModal] = useState({ open: false, team: null, members: [], pending: [], loading: false, tab: 'members' });
       const [rosterSearch, setRosterSearch] = useState('');
+      const [modalInviteEmail, setModalInviteEmail] = useState('');
+      const [modalInviteCode, setModalInviteCode] = useState(generateOrderCode());
+      const [modalInviteLoading, setModalInviteLoading] = useState(false);
 
       // Telegram
       const [teleConfig, setTeleConfig] = useState({ bot_token: '', admin_ids: '', auto_start: true });
@@ -672,14 +675,85 @@ _ADMIN_HTML = """<!DOCTYPE html>
       };
 
       const openRoster = async (team) => {
-        setRosterModal({ open: true, team, members: [], loading: true });
+        setRosterModal({ open: true, team, members: [], pending: [], loading: true, tab: 'members' });
         setRosterSearch('');
+        setModalInviteEmail('');
+        setModalInviteCode(generateOrderCode());
         try {
           const res = await fetch(`/admin/teams/${team.id}/roster?scan=true`).then(r => r.json());
-          setRosterModal(prev => ({ ...prev, members: res.members || [], loading: false }));
+          setRosterModal(prev => ({
+            ...prev,
+            members: res.members || [],
+            pending: res.pending || [],
+            loading: false
+          }));
         } catch (err) {
           addToast('Lỗi tải thành viên: ' + err.message, 'error');
           setRosterModal(prev => ({ ...prev, loading: false }));
+        }
+      };
+
+      const handleDirectTeamInvite = async (e) => {
+        e.preventDefault();
+        if (!rosterModal.team) return;
+        const email = modalInviteEmail.trim().toLowerCase();
+        if (!email || !email.includes('@')) return addToast('Vui lòng nhập đúng email!', 'error');
+        const codeToSend = modalInviteCode.trim() || generateOrderCode();
+        setModalInviteLoading(true);
+        try {
+          const fd = new URLSearchParams();
+          fd.append('email', email);
+          fd.append('order_code', codeToSend);
+          fd.append('role', 'B');
+
+          const res = await fetch(`/admin/teams/${rosterModal.team.id}/invite`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: fd.toString()
+          }).then(r => r.json());
+
+          if (res.status === 'ok') {
+            addToast(`Đã gửi lời mời tới ${email} vào "${rosterModal.team.team_name}"!`, 'success');
+            setModalInviteEmail('');
+            setModalInviteCode(generateOrderCode());
+            const rRes = await fetch(`/admin/teams/${rosterModal.team.id}/roster?scan=true`).then(r => r.json());
+            setRosterModal(prev => ({
+              ...prev,
+              members: rRes.members || [],
+              pending: rRes.pending || [],
+              tab: (rRes.pending && rRes.pending.length > 0) ? 'pending' : 'members'
+            }));
+            loadData(true);
+          } else {
+            addToast('Lỗi: ' + (res.detail || 'Không thể gửi lời mời'), 'error');
+          }
+        } catch (err) {
+          addToast('Lỗi gửi lời mời: ' + err.message, 'error');
+        } finally {
+          setModalInviteLoading(false);
+        }
+      };
+
+      const handleRevokePending = async (email) => {
+        if (!confirm(`Hủy lời mời Canva gửi tới: ${email}?`)) return;
+        try {
+          const res = await fetch(`/admin/teams/${rosterModal.team.id}/pending/delete`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email })
+          }).then(r => r.json());
+          if (res.status === 'ok') {
+            addToast(`Đã hủy lời mời gửi tới ${email}!`, 'success');
+            setRosterModal(prev => ({
+              ...prev,
+              pending: (prev.pending || []).filter(p => (p.email || '').toLowerCase() !== email.toLowerCase())
+            }));
+            loadData(true);
+          } else {
+            addToast('Lỗi: ' + (res.detail || 'Không thể hủy'), 'error');
+          }
+        } catch (err) {
+          addToast('Lỗi thao tác: ' + err.message, 'error');
         }
       };
 
@@ -1505,31 +1579,43 @@ _ADMIN_HTML = """<!DOCTYPE html>
                     </button>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 14 }}>
                     {filteredTeams.map(t => {
                       const used = (t.capacity_detected || 0) - (t.free_seats || 0);
                       const pct = t.capacity_detected > 0 ? Math.round((used / t.capacity_detected) * 100) : 0;
                       return (
-                        <div key={t.id} style={{
-                          background: 'var(--bg-card)',
-                          borderRadius: 'var(--radius-lg)',
-                          padding: 18,
-                          boxShadow: 'var(--shadow-card)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          justifyContent: 'space-between',
-                          gap: 12
-                        }}>
+                        <div
+                          key={t.id}
+                          onClick={() => openRoster(t)}
+                          style={{
+                            background: 'var(--bg-card)',
+                            borderRadius: 'var(--radius-lg)',
+                            padding: 18,
+                            boxShadow: 'var(--shadow-card)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                            gap: 12,
+                            cursor: 'pointer',
+                            border: '1px solid var(--color-border)',
+                            transition: 'all 0.15s ease'
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'rgba(99,102,241,0.6)'; e.currentTarget.style.transform = 'translateY(-2px)'; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--color-border)'; e.currentTarget.style.transform = 'none'; }}
+                        >
                           <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                               <div>
-                                <h3 style={{ fontSize: 14, fontWeight: 700, color: '#fff', margin: 0 }}>{t.team_name}</h3>
+                                <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <Icon name="teams" size={16} color="#818cf8" />
+                                  {t.team_name}
+                                </h3>
                                 <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono', marginTop: 2 }}>Brand ID: {t.external_team_id || 'N/A'}</div>
                               </div>
                               <span style={{
                                 fontSize: 10,
                                 fontWeight: 700,
-                                padding: '2px 6px',
+                                padding: '2px 8px',
                                 borderRadius: 8,
                                 background: t.ops_paused ? 'var(--color-danger-light)' : 'var(--color-success-light)',
                                 color: t.ops_paused ? 'var(--color-danger)' : 'var(--color-success)'
@@ -1554,22 +1640,26 @@ _ADMIN_HTML = """<!DOCTYPE html>
                             </div>
                           </div>
 
-                          <div style={{ display: 'flex', gap: 6, paddingTop: 10, borderTop: '1px solid var(--color-border)' }}>
+                          <div style={{ display: 'flex', gap: 6, paddingTop: 10, borderTop: '1px solid var(--color-border)' }} onClick={(e) => e.stopPropagation()}>
                             <button
                               onClick={() => openRoster(t)}
                               style={{
                                 flex: 1,
-                                background: 'var(--color-primary-light)',
+                                background: 'linear-gradient(135deg, rgba(99,102,241,0.2) 0%, rgba(99,102,241,0.1) 100%)',
                                 color: '#818cf8',
-                                border: '1px solid rgba(99, 102, 241, 0.25)',
-                                padding: '6px',
+                                border: '1px solid rgba(99, 102, 241, 0.4)',
+                                padding: '7px 10px',
                                 borderRadius: 'var(--radius-sm)',
                                 fontSize: 11,
-                                fontWeight: 600,
-                                cursor: 'pointer'
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 6
                               }}
                             >
-                              Xem Roster
+                              <Icon name="user" size={13} /> Quản Lý & Mời Khách
                             </button>
                             <button
                               onClick={async () => {
@@ -1836,33 +1926,33 @@ _ADMIN_HTML = """<!DOCTYPE html>
 </main>
           </div>
 
-          {/* ROSTER MODAL */}
+          {/* ROSTER MODAL & TEAM WORKSPACE */}
           {rosterModal.open && (
             <div
               style={{
                 position: 'fixed',
                 inset: 0,
-                background: 'rgba(0,0,0,0.75)',
-                backdropFilter: 'blur(6px)',
+                background: 'rgba(0,0,0,0.8)',
+                backdropFilter: 'blur(8px)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 zIndex: 1000,
-                padding: 20
+                padding: 16
               }}
               onClick={() => setRosterModal(prev => ({ ...prev, open: false }))}
             >
               <div
                 style={{
                   width: '100%',
-                  maxWidth: 880,
+                  maxWidth: 920,
                   background: 'var(--bg-card)',
                   border: '1px solid var(--color-border-bright)',
                   borderRadius: 'var(--radius-lg)',
                   boxShadow: 'var(--shadow-elevated)',
                   display: 'flex',
                   flexDirection: 'column',
-                  maxHeight: '85vh',
+                  maxHeight: '90vh',
                   overflow: 'hidden'
                 }}
                 onClick={(e) => e.stopPropagation()}
@@ -1872,22 +1962,26 @@ _ADMIN_HTML = """<!DOCTYPE html>
                   <div>
                     <h3 style={{ fontSize: 16, fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
                       <Icon name="teams" size={18} color="#818cf8" />
-                      Danh Sách Thành Viên — {rosterModal.team ? rosterModal.team.team_name : 'Canva Team'}
+                      Không Gian Quản Lý — {rosterModal.team ? rosterModal.team.team_name : 'Canva Team'}
                     </h3>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                      Tổng: <strong style={{ color: '#fff' }}>{rosterModal.members.length}</strong> người • Còn trống: <strong style={{ color: 'var(--color-success)' }}>{rosterModal.team ? rosterModal.team.free_seats : 0}</strong> ghế • Sức chứa: {rosterModal.team ? (rosterModal.team.capacity_detected || rosterModal.team.capacity_override || 50) : 50}
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span>Thành viên: <strong style={{ color: '#fff' }}>{rosterModal.members.length}</strong> / {rosterModal.team ? (rosterModal.team.capacity_detected || 50) : 50}</span>
+                      <span>•</span>
+                      <span>Chờ duyệt: <strong style={{ color: '#a855f7' }}>{rosterModal.pending ? rosterModal.pending.length : 0}</strong></span>
+                      <span>•</span>
+                      <span>Ghế trống: <strong style={{ color: 'var(--color-success)' }}>{rosterModal.team ? rosterModal.team.free_seats : 0}</strong></span>
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <button
                       onClick={async () => {
                         if (!rosterModal.team) return;
-                        addToast('Đang quét lại thành viên từ Canva...', 'info');
+                        addToast('Đang đồng bộ live từ Canva...', 'info');
                         setRosterModal(prev => ({ ...prev, loading: true }));
                         try {
                           await fetch('/admin/teams/' + rosterModal.team.id + '/scan', { method: 'POST' });
-                          const res = await fetch('/admin/teams/' + rosterModal.team.id + '/roster').then(r => r.json());
-                          setRosterModal(prev => ({ ...prev, members: res.members || [], loading: false }));
+                          const res = await fetch('/admin/teams/' + rosterModal.team.id + '/roster?scan=true').then(r => r.json());
+                          setRosterModal(prev => ({ ...prev, members: res.members || [], pending: res.pending || [], loading: false }));
                           addToast('Đã đồng bộ mới nhất từ Canva!', 'success');
                           loadData(true);
                         } catch (e) {
@@ -1916,53 +2010,256 @@ _ADMIN_HTML = """<!DOCTYPE html>
                   </div>
                 </div>
 
-                {/* Filter and Search Bar */}
-                <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', gap: 12, alignItems: 'center', background: 'rgba(0,0,0,0.2)' }}>
-                  <div style={{ position: 'relative', flex: 1 }}>
-                    <input
-                      type="text"
-                      placeholder="Tìm theo email, tên hiển thị, vai trò..."
-                      value={rosterSearch}
-                      onChange={(e) => setRosterSearch(e.target.value)}
-                      style={{
-                        width: '100%',
-                        background: 'var(--bg-card-subtle)',
-                        border: '1px solid var(--color-border)',
-                        borderRadius: 'var(--radius-sm)',
-                        padding: '7px 10px 7px 32px',
-                        fontSize: 12,
-                        color: '#fff',
-                        outline: 'none'
-                      }}
-                    />
-                    <div style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)', pointerEvents: 'none' }}>
-                      <Icon name="search" size={14} />
+                {/* DIRECT TEAM INVITE ACTION BAR */}
+                <div style={{ padding: '14px 20px', background: 'linear-gradient(180deg, rgba(99,102,241,0.08) 0%, rgba(99,102,241,0.02) 100%)', borderBottom: '1px solid var(--color-border)' }}>
+                  <form onSubmit={handleDirectTeamInvite} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+                    <div style={{ flex: '2 1 240px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <label style={{ fontSize: 11, fontWeight: 700, color: '#818cf8', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                          MỜI TRỰC TIẾP VÀO TEAM NÀY
+                        </label>
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                          Khóa cố định: <strong>{rosterModal.team ? rosterModal.team.team_name : ''}</strong>
+                        </span>
+                      </div>
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          type="email"
+                          required
+                          placeholder="Nhập email Canva của khách..."
+                          value={modalInviteEmail}
+                          onChange={(e) => setModalInviteEmail(e.target.value)}
+                          style={{
+                            width: '100%',
+                            background: 'var(--bg-card-subtle)',
+                            border: '1px solid rgba(99,102,241,0.3)',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: '8px 10px 8px 32px',
+                            fontSize: 12,
+                            color: '#fff',
+                            outline: 'none'
+                          }}
+                        />
+                        <div style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }}>
+                          <Icon name="user" size={13} />
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
-                    Hiển thị {rosterModal.members.filter(m => {
-                      if (!rosterSearch) return true;
-                      const q = rosterSearch.toLowerCase();
-                      return (
-                        (m.email && m.email.toLowerCase().includes(q)) ||
-                        (m.display_name && m.display_name.toLowerCase().includes(q)) ||
-                        (m.role && m.role.toLowerCase().includes(q))
-                      );
-                    }).length} / {rosterModal.members.length} thành viên
-                  </div>
+
+                    <div style={{ flex: '1 1 180px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <label style={{ fontSize: 10, color: 'var(--text-muted)' }}>Mã đơn:</label>
+                        <button
+                          type="button"
+                          onClick={() => setModalInviteCode(generateOrderCode())}
+                          style={{ background: 'none', border: 'none', color: '#818cf8', fontSize: 10, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 2 }}
+                        >
+                          <Icon name="refresh" size={10} /> Đổi mã
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={modalInviteCode}
+                        onChange={(e) => setModalInviteCode(e.target.value)}
+                        style={{
+                          width: '100%',
+                          background: 'var(--bg-card-subtle)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-sm)',
+                          padding: '8px 10px',
+                          fontSize: 11,
+                          fontFamily: 'JetBrains Mono',
+                          color: '#fff',
+                          outline: 'none'
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={modalInviteLoading}
+                      style={{
+                        background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
+                        color: '#fff',
+                        border: 'none',
+                        borderRadius: 'var(--radius-sm)',
+                        padding: '8px 18px',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: modalInviteLoading ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        boxShadow: '0 2px 8px rgba(99,102,241,0.3)',
+                        height: 35
+                      }}
+                    >
+                      {modalInviteLoading ? (
+                        <>Đang gửi...</>
+                      ) : (
+                        <>
+                          <Icon name="send" size={13} />
+                          Gửi Lời Mời Ngay
+                        </>
+                      )}
+                    </button>
+                  </form>
                 </div>
 
+                {/* Sub Tabs: Members vs Pending */}
+                <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--bg-card-subtle)', padding: '0 20px' }}>
+                  <button
+                    onClick={() => setRosterModal(prev => ({ ...prev, tab: 'members' }))}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      borderBottom: rosterModal.tab === 'members' ? '2px solid #818cf8' : '2px solid transparent',
+                      color: rosterModal.tab === 'members' ? '#fff' : 'var(--text-muted)',
+                      padding: '10px 16px',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                  >
+                    <Icon name="teams" size={14} />
+                    Thành Viên Chính Thức ({rosterModal.members.length})
+                  </button>
+                  <button
+                    onClick={() => setRosterModal(prev => ({ ...prev, tab: 'pending' }))}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      borderBottom: rosterModal.tab === 'pending' ? '2px solid #a855f7' : '2px solid transparent',
+                      color: rosterModal.tab === 'pending' ? '#fff' : 'var(--text-muted)',
+                      padding: '10px 16px',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                  >
+                    <Icon name="inbox" size={14} />
+                    Lời Mời Đang Chờ ({rosterModal.pending ? rosterModal.pending.length : 0})
+                    {rosterModal.pending && rosterModal.pending.length > 0 && (
+                      <span style={{ fontSize: 10, background: '#a855f7', color: '#fff', padding: '1px 6px', borderRadius: 8, fontWeight: 800 }}>
+                        {rosterModal.pending.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                {/* Search Bar (Only shown on members tab) */}
+                {rosterModal.tab === 'members' && (
+                  <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', gap: 12, alignItems: 'center', background: 'rgba(0,0,0,0.15)' }}>
+                    <div style={{ position: 'relative', flex: 1 }}>
+                      <input
+                        type="text"
+                        placeholder="Tìm theo email, tên hiển thị, vai trò..."
+                        value={rosterSearch}
+                        onChange={(e) => setRosterSearch(e.target.value)}
+                        style={{
+                          width: '100%',
+                          background: 'var(--bg-card-subtle)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-sm)',
+                          padding: '7px 10px 7px 32px',
+                          fontSize: 12,
+                          color: '#fff',
+                          outline: 'none'
+                        }}
+                      />
+                      <div style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)', pointerEvents: 'none' }}>
+                        <Icon name="search" size={14} />
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
+                      Hiển thị {rosterModal.members.filter(m => {
+                        if (!rosterSearch) return true;
+                        const q = rosterSearch.toLowerCase();
+                        return (
+                          (m.email && m.email.toLowerCase().includes(q)) ||
+                          (m.display_name && m.display_name.toLowerCase().includes(q)) ||
+                          (m.role && m.role.toLowerCase().includes(q))
+                        );
+                      }).length} / {rosterModal.members.length} thành viên
+                    </div>
+                  </div>
+                )}
+
+                {/* Content Area */}
                 <div style={{ flex: 1, overflowY: 'auto', padding: '10px 20px' }}>
                   {rosterModal.loading ? (
                     <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)' }}>
-                      <div style={{ marginTop: 10 }}>Đang tải danh sách thành viên...</div>
+                      <div style={{ marginTop: 10 }}>Đang tải danh sách...</div>
                     </div>
+                  ) : rosterModal.tab === 'pending' ? (
+                    /* TAB 2: PENDING INVITATIONS */
+                    (!rosterModal.pending || rosterModal.pending.length === 0) ? (
+                      <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)' }}>
+                        <Icon name="inbox" size={32} color="var(--text-dim)" />
+                        <div style={{ marginTop: 10, fontSize: 13 }}>Hiện tại không có lời mời nào đang chờ chấp nhận.</div>
+                      </div>
+                    ) : (
+                      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
+                        <thead>
+                          <tr style={{ borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
+                            <th style={{ padding: '10px 8px' }}>EMAIL NHẬN LỜI MỜI</th>
+                            <th style={{ padding: '10px 8px' }}>VAI TRÒ</th>
+                            <th style={{ padding: '10px 8px' }}>TRẠNG THÁI</th>
+                            <th style={{ padding: '10px 8px', textAlign: 'right' }}>THAO TÁC</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rosterModal.pending.map((p, idx) => (
+                            <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                              <td style={{ padding: '10px 8px', color: '#fff', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
+                                {p.email}
+                              </td>
+                              <td style={{ padding: '10px 8px' }}>
+                                <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(168,85,247,0.15)', color: '#c084fc' }}>
+                                  {p.role === 'B' ? 'MEMBER' : (p.role === 'C' ? 'DESIGNER' : p.role || 'MEMBER')}
+                                </span>
+                              </td>
+                              <td style={{ padding: '10px 8px' }}>
+                                <span style={{ fontSize: 11, color: '#f59e0b' }}>
+                                  ● Đang chờ khách bấm Accept
+                                </span>
+                              </td>
+                              <td style={{ padding: '10px 8px', textAlign: 'right' }}>
+                                <button
+                                  onClick={() => handleRevokePending(p.email)}
+                                  style={{
+                                    background: 'var(--color-danger-light)',
+                                    color: 'var(--color-danger)',
+                                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                                    padding: '4px 8px',
+                                    borderRadius: 'var(--radius-sm)',
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Hủy lời mời
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )
                   ) : rosterModal.members.length === 0 ? (
+                    /* TAB 1 EMPTY: NO MEMBERS */
                     <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)' }}>
                       <Icon name="teams" size={32} color="var(--text-dim)" />
                       <div style={{ marginTop: 10, fontSize: 13 }}>Team chưa có thành viên nào hoặc chưa đồng bộ dữ liệu.</div>
                     </div>
                   ) : (
+                    /* TAB 1: MEMBERS TABLE */
                     <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
@@ -3489,6 +3786,81 @@ def create_admin_app() -> FastAPI:
                 }
             )
         return {"status": "ok", "scanned": scanned}
+
+    @admin.post("/admin/teams/{team_id}/invite")
+    async def invite_member_to_team(
+        team_id: int,
+        email: str = Form(...),
+        order_code: str = Form(""),
+        role: str = Form("B"),
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        """Directly invite a member into a specific Canva team without ambiguity."""
+        t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        if t is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        if t["ops_paused"]:
+            raise HTTPException(status_code=400, detail="Team này đang tạm dừng hoạt động!")
+
+        from app.service import invites as invites_svc
+        from app.service.invites import AdmissionError
+        from worker.runner import run_worker_tick
+        import random
+        from datetime import datetime
+
+        email_clean = email.strip().lower()
+        now = datetime.now()
+        if not order_code.strip():
+            order_code = f"DH_{now.strftime('%Y%m%d')}_{random.randint(1000, 9999)}"
+        else:
+            order_code = order_code.strip()
+
+        pool = t["pool"] or "canva_default"
+
+        # Check if email is currently joined, verify against Canva live scan
+        existing_joined = conn.execute(
+            "SELECT 1 FROM invites WHERE pool = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?)) AND status = 'joined' LIMIT 1",
+            (pool, email_clean),
+        ).fetchone()
+        if existing_joined is not None:
+            try:
+                _scan_and_cache_team(conn, t)
+            except Exception:
+                pass
+
+        try:
+            admit_res = invites_svc.admit(
+                conn,
+                order_code=order_code,
+                email=email_clean,
+                attempt=1,
+                pool=pool,
+            )
+        except AdmissionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        # Bind reservation and invite directly to this team_id
+        with write_txn(conn) as txn:
+            txn.execute(
+                "UPDATE order_reservations SET team_id = ? WHERE order_code = ?",
+                (team_id, order_code),
+            )
+            txn.execute(
+                "UPDATE invites SET team_id = ? WHERE order_code = ? AND attempt = 1",
+                (team_id, order_code),
+            )
+
+        worker_summary = run_worker_tick(conn)
+        _scan_and_cache_team(conn, t)
+
+        return {
+            "status": "ok",
+            "team_id": team_id,
+            "team_name": t["team_name"],
+            "order_code": order_code,
+            "email": email_clean,
+            "worker_tick": worker_summary["processed"],
+        }
 
     @admin.post("/admin/teams/{team_id}/pending/delete")
     async def delete_team_pending_invite(
