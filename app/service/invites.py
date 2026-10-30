@@ -109,6 +109,50 @@ def _result_from_rows(invite: sqlite3.Row, reservation: sqlite3.Row | None) -> d
     }
 
 
+
+def _is_active_pool_member(conn: sqlite3.Connection, pool: str, email: str) -> bool:
+    """Return True if email is actively a member of pool.
+
+    If team_members table exists and does NOT contain this email in any team of this pool,
+    any prior 'joined' invite for this email is stale (user was kicked/left) and is
+    auto-healed to 'closed'.
+    """
+    joined = conn.execute(
+        "SELECT 1 FROM invites WHERE pool = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?)) AND status = 'joined' LIMIT 1",
+        (pool, email),
+    ).fetchone()
+    if joined is None:
+        return False
+
+    try:
+        in_team = conn.execute(
+            """
+            SELECT 1 FROM team_members tm
+            JOIN teams t ON tm.team_id = t.id
+            WHERE t.pool = ? AND LOWER(TRIM(tm.email)) = LOWER(TRIM(?))
+            LIMIT 1
+            """,
+            (pool, email),
+        ).fetchone()
+        if in_team is None:
+            # Member was removed from the team! Auto-heal stale invite row to 'closed'
+            conn.execute(
+                """
+                UPDATE invites
+                   SET status = 'closed',
+                       closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP),
+                       updated_at = CURRENT_TIMESTAMP
+                 WHERE pool = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?)) AND status = 'joined'
+                """,
+                (pool, email),
+            )
+            return False
+    except sqlite3.OperationalError:
+        pass
+
+    return True
+
+
 def admit(
     conn: sqlite3.Connection,
     *,
@@ -148,11 +192,7 @@ def admit(
     if active_email is not None:
         raise EmailActive(f"email {email!r} already has an active invite in pool {pool!r}")
 
-    already_member = conn.execute(
-        "SELECT 1 FROM invites WHERE pool = ? AND email = ? AND status = 'joined' LIMIT 1",
-        (pool, email),
-    ).fetchone()
-    if already_member is not None:
+    if _is_active_pool_member(conn, pool, email):
         raise AlreadyMember(f"email {email!r} is already a live member of pool {pool!r}")
 
     available, revision = pool_available(conn, pool)
@@ -329,11 +369,7 @@ def _map_integrity_error(
     if active_email is not None:
         return EmailActive(f"email {email!r} already has an active invite in pool {pool!r}")
 
-    joined = conn.execute(
-        "SELECT 1 FROM invites WHERE pool = ? AND email = ? AND status = 'joined' LIMIT 1",
-        (pool, email),
-    ).fetchone()
-    if joined is not None:
+    if _is_active_pool_member(conn, pool, email):
         return AlreadyMember(f"email {email!r} is already a live member of pool {pool!r}")
 
     existing_invite = _invite_row_for_attempt(conn, order_code, attempt)

@@ -141,6 +141,32 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
     existing_map = {r["email"]: dict(r) for r in existing_rows}
     is_first_scan = len(existing_map) == 0
 
+    # 3a. Remove members who left or were kicked from Canva
+    member_emails_set = {
+        (m.get("email") or "").strip().lower() for m in members_raw if m.get("email")
+    }
+    if not is_first_scan:
+        for ex_email in list(existing_map.keys()):
+            if ex_email.lower().strip() not in member_emails_set:
+                with write_txn(conn) as txn:
+                    txn.execute(
+                        "DELETE FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
+                        (team_id, ex_email),
+                    )
+                    txn.execute(
+                        """
+                        UPDATE invites
+                           SET status = 'closed',
+                               closed_at = ?,
+                               updated_at = ?
+                         WHERE (team_id = ? OR pool = ?)
+                           AND LOWER(TRIM(email)) = ?
+                           AND status = 'joined'
+                        """,
+                        (now_iso, now_iso, team_id, team_row["pool"], ex_email),
+                    )
+                existing_map.pop(ex_email, None)
+
     for m in members_raw:
         m_email = (m.get("email") or "").strip().lower()
         if not m_email:
@@ -3584,6 +3610,16 @@ def create_admin_app() -> FastAPI:
                     "DELETE FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
                     (team_id, email_clean),
                 )
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'closed',
+                           closed_at = ?,
+                           updated_at = ?
+                     WHERE LOWER(TRIM(email)) = ? AND status = 'joined'
+                    """,
+                    (_now(), _now(), email_clean),
+                )
                 cnt_row = txn.execute(
                     "SELECT COUNT(*) AS c FROM team_members WHERE team_id = ?",
                     (team_id,),
@@ -3638,6 +3674,18 @@ def create_admin_app() -> FastAPI:
                 """,
                 (order_code.strip(), attempt),
             )
+
+        # If email was previously joined, do a live scan first to detect if they were kicked on Canva
+        existing_joined = conn.execute(
+            "SELECT 1 FROM invites WHERE pool = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?)) AND status = 'joined' LIMIT 1",
+            (pool.strip(), email.strip().lower()),
+        ).fetchone()
+        if existing_joined is not None:
+            for t_scan in conn.execute("SELECT * FROM teams WHERE pool = ? AND external_team_id IS NOT NULL", (pool.strip(),)).fetchall():
+                try:
+                    _scan_and_cache_team(conn, t_scan)
+                except Exception:
+                    pass
 
         try:
             admit_res = invites_svc.admit(
