@@ -16,6 +16,7 @@ Enforces v7 operational rules:
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
@@ -292,834 +293,1745 @@ _ADMIN_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>VHPS Canva Service — Quản trị Hệ thống</title>
+  <title>VHPS Canva Multi-Team — Hệ thống Quản trị Doanh nghiệp</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #0b1120;
-      --surface: #111827;
-      --surface-2: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
+      --bg-dark: #090d16;
+      --sidebar-bg: #0d1322;
+      --card-bg: #131b2e;
+      --card-subtle: #18223a;
+      --border: #23314f;
+      --border-subtle: #1c2740;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
       --primary: #3b82f6;
       --primary-hover: #2563eb;
+      --primary-glow: rgba(59, 130, 246, 0.25);
       --success: #10b981;
+      --success-glow: rgba(16, 185, 129, 0.2);
       --warning: #f59e0b;
+      --warning-glow: rgba(245, 158, 11, 0.2);
       --danger: #ef4444;
+      --danger-glow: rgba(239, 68, 68, 0.2);
       --purple: #8b5cf6;
+      --cyan: #06b6d4;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      background: var(--bg);
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      background: var(--bg-dark);
       color: var(--text);
       line-height: 1.5;
+      display: flex;
+      min-height: 100vh;
+      overflow-x: hidden;
     }
-    /* Navbar */
-    .navbar {
-      background: rgba(17, 24, 39, 0.92);
-      backdrop-filter: blur(10px);
+    code, pre {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Sidebar Layout */
+    .sidebar {
+      width: 260px;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 100;
+    }
+    .brand-section {
+      padding: 24px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #06b6d4, #3b82f6, #8b5cf6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 20px;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35);
+    }
+    .brand-text h1 {
+      font-size: 15px;
+      font-weight: 800;
+      margin: 0;
+      letter-spacing: -0.3px;
+      color: #fff;
+    }
+    .brand-text span {
+      font-size: 11px;
+      color: #38bdf8;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .nav-menu {
+      padding: 18px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-grow: 1;
+      overflow-y: auto;
+    }
+    .nav-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      padding: 10px 12px 4px;
+    }
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      border-radius: 9px;
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      border: 1px solid transparent;
+      background: transparent;
+      width: 100%;
+      text-align: left;
+    }
+    .nav-btn:hover {
+      background: var(--card-bg);
+      color: #fff;
+    }
+    .nav-btn.active {
+      background: rgba(59, 130, 246, 0.15);
+      color: #60a5fa;
+      border-color: rgba(59, 130, 246, 0.3);
+      font-weight: 700;
+    }
+    .nav-btn svg {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+    .nav-badge {
+      margin-left: auto;
+      background: var(--card-subtle);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+    .nav-btn.active .nav-badge {
+      background: #3b82f6;
+      color: #fff;
+      border-color: #3b82f6;
+    }
+
+    .sidebar-footer {
+      padding: 16px;
+      border-top: 1px solid var(--border-subtle);
+      background: rgba(13, 19, 34, 0.6);
+    }
+    .status-pill-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .status-row:last-child { margin-bottom: 0; }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+      display: inline-block;
+      box-shadow: 0 0 8px var(--success);
+    }
+
+    /* Main Container */
+    .main-wrapper {
+      margin-left: 260px;
+      flex-grow: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .topbar {
+      height: 68px;
+      background: rgba(13, 19, 34, 0.85);
+      backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
-      padding: 14px 28px;
+      padding: 0 32px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       position: sticky;
       top: 0;
-      z-index: 50;
+      z-index: 90;
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
+    .page-title h2 {
       font-size: 18px;
-      font-weight: 700;
+      font-weight: 800;
+      margin: 0;
       color: #fff;
     }
-    .brand-logo {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #06b6d4, #6366f1);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      font-size: 16px;
+    .page-title p {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin: 2px 0 0;
     }
-    .nav-actions {
+    .top-actions {
       display: flex;
       align-items: center;
       gap: 10px;
     }
-    .container {
-      max-width: 1320px;
-      margin: 0 auto;
-      padding: 24px 28px 60px;
-    }
+
     /* Buttons */
     .btn {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 8px 14px;
-      border-radius: 7px;
+      gap: 8px;
+      padding: 9px 15px;
+      border-radius: 8px;
       font-size: 13px;
       font-weight: 600;
       border: 1px solid transparent;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: all 0.2s ease;
       color: #fff;
       background: var(--primary);
     }
-    .btn:hover { background: var(--primary-hover); }
-    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
-    .btn-purple { background: var(--purple); }
-    .btn-purple:hover { background: #7c3aed; }
+    .btn:hover { background: var(--primary-hover); transform: translateY(-1px); }
+    .btn-outline {
+      background: var(--card-bg);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-outline:hover {
+      background: var(--card-subtle);
+      border-color: #475569;
+    }
     .btn-success { background: var(--success); }
     .btn-success:hover { background: #059669; }
-    .btn-danger { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
-    .btn-danger:hover { background: var(--danger); color: #fff; }
-    .btn-outline { background: var(--surface-2); color: #e2e8f0; border-color: var(--border); }
-    .btn-outline:hover { background: #334155; }
-    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 6px; }
+    .btn-danger { background: var(--danger); }
+    .btn-danger:hover { background: #dc2626; }
+    .btn-purple { background: var(--purple); }
+    .btn-purple:hover { background: #7c3aed; }
+    .btn-sm {
+      padding: 6px 11px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
 
-    /* KPI Grid */
+    /* Page Content Panels */
+    .content-area {
+      padding: 28px 32px;
+      flex-grow: 1;
+    }
+    .tab-panel {
+      display: none;
+      animation: fadeIn 0.2s ease-in-out;
+    }
+    .tab-panel.active { display: block; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* KPI Stat Grid */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       gap: 16px;
       margin-bottom: 24px;
     }
     .kpi-card {
-      background: var(--surface);
+      background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 18px 20px;
+      position: relative;
+      overflow: hidden;
     }
+    .kpi-card::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: var(--primary);
+      opacity: 0.6;
+    }
+    .kpi-card.green::after { background: var(--success); }
+    .kpi-card.amber::after { background: var(--warning); }
+    .kpi-card.purple::after { background: var(--purple); }
+    .kpi-card.cyan::after { background: var(--cyan); }
     .kpi-label {
       font-size: 12px;
+      color: var(--text-muted);
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-    }
-    .kpi-value {
-      font-size: 28px;
-      font-weight: 800;
-      margin-top: 6px;
-      color: #fff;
-    }
-    .kpi-sub {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 4px;
-    }
-
-    /* Section & Cards */
-    .section-title {
-      font-size: 17px;
-      font-weight: 700;
-      margin: 28px 0 14px;
+      margin-bottom: 6px;
       display: flex;
       align-items: center;
       justify-content: space-between;
     }
+    .kpi-val {
+      font-size: 26px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.1;
+    }
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 6px;
+    }
+
+    /* Card base */
     .card {
-      background: var(--surface);
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 24px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+    .card-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Filter & Search Toolbar */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+    }
+    .toolbar-left, .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .search-box {
+      position: relative;
+      min-width: 280px;
+    }
+    .search-box input {
+      width: 100%;
+      background: var(--card-subtle);
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 8px 12px 8px 34px;
+      border-radius: 7px;
+      font-size: 13px;
+    }
+    .search-box svg {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 15px;
+      height: 15px;
+      color: var(--text-dim);
+    }
+    select.filter-select {
+      background: var(--card-subtle);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 7px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    /* Teams Grid View */
+    .teams-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 18px;
+    }
+    .team-card {
+      background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 20px;
-      margin-bottom: 20px;
+      transition: transform 0.2s, border-color 0.2s;
+      position: relative;
     }
-
-    /* Team Card */
-    .team-header {
+    .team-card:hover {
+      border-color: #3b82f6;
+      transform: translateY(-2px);
+    }
+    .team-card.paused {
+      opacity: 0.75;
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+    .team-top {
       display: flex;
       align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
+      gap: 12px;
+      margin-bottom: 14px;
     }
-    .team-title {
-      font-size: 20px;
-      font-weight: 800;
-      color: #fff;
+    .team-avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #1e293b, #334155);
+      border: 1px solid #475569;
+      color: #38bdf8;
       display: flex;
       align-items: center;
-      gap: 10px;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+      flex-shrink: 0;
     }
     .team-meta {
+      flex-grow: 1;
+      min-width: 0;
+    }
+    .team-name {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .team-brand {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
       display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      margin-top: 6px;
-      font-size: 13px;
-      color: var(--muted);
+      align-items: center;
+      gap: 6px;
     }
-    .team-meta code {
-      background: var(--surface-2);
-      padding: 2px 7px;
-      border-radius: 5px;
+    .team-brand code {
+      background: var(--card-subtle);
+      padding: 1px 6px;
+      border-radius: 4px;
       color: #38bdf8;
-      font-family: monospace;
+      font-size: 11px;
     }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
+    .badge-paused { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
+    .badge-full { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); }
 
-    /* Seat Progress Bar */
-    .seat-bar-wrap {
-      margin: 18px 0;
-      background: var(--surface-2);
-      border-radius: 10px;
-      padding: 14px 16px;
-      border: 1px solid var(--border);
+    /* Progress bar */
+    .capacity-bar-wrap {
+      margin: 14px 0 10px;
     }
-    .seat-stats {
+    .capacity-stats {
       display: flex;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
-      margin-bottom: 10px;
+      margin-bottom: 6px;
     }
-    .progress-track {
-      width: 100%;
-      height: 12px;
+    .bar-track {
+      height: 8px;
       background: #0f172a;
       border-radius: 999px;
       overflow: hidden;
       display: flex;
     }
-    .progress-members { background: #3b82f6; height: 100%; transition: width 0.3s; }
-    .progress-pending { background: #f59e0b; height: 100%; transition: width 0.3s; }
+    .bar-members { background: #3b82f6; height: 100%; transition: width 0.3s; }
+    .bar-pending { background: #f59e0b; height: 100%; transition: width 0.3s; }
 
-    /* Tabs */
-    .tabs {
+    .team-details-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin: 16px 0 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-dim);
     }
-    .tab-group {
+    .team-actions {
       display: flex;
-      gap: 8px;
+      gap: 6px;
+      margin-top: 14px;
     }
-    .tab-btn {
-      padding: 7px 14px;
-      border-radius: 7px;
-      font-size: 13px;
-      font-weight: 600;
-      background: var(--surface-2);
-      color: var(--muted);
-      border: 1px solid var(--border);
-      cursor: pointer;
-    }
-    .tab-btn.active {
-      background: rgba(59, 130, 246, 0.18);
-      color: #60a5fa;
-      border-color: #3b82f6;
-    }
-    .search-input {
-      padding: 7px 12px;
-      border-radius: 7px;
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: #fff;
-      font-size: 13px;
-      min-width: 260px;
-    }
+    .team-actions .btn { flex: 1; justify-content: center; }
 
     /* Tables */
-    .table-wrap {
+    .table-container {
       overflow-x: auto;
-      max-height: 460px;
-      overflow-y: auto;
+      border-radius: 10px;
       border: 1px solid var(--border);
-      border-radius: 8px;
+      background: var(--card-bg);
     }
     table {
       width: 100%;
       border-collapse: collapse;
       font-size: 13px;
+      text-align: left;
     }
     th {
-      background: #0f172a;
-      color: var(--muted);
-      font-weight: 600;
-      text-align: left;
-      padding: 10px 14px;
-      position: sticky;
-      top: 0;
+      background: var(--sidebar-bg);
+      color: var(--text-muted);
+      font-weight: 700;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      padding: 12px 16px;
       border-bottom: 1px solid var(--border);
     }
     td {
-      padding: 10px 14px;
-      border-bottom: 1px solid rgba(51, 65, 85, 0.5);
-      color: #e2e8f0;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      color: #cbd5e1;
     }
-    tr:hover td {
-      background: rgba(30, 41, 59, 0.55);
-    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
 
-    /* Badges */
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-    }
-    .badge-green { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
-    .badge-blue { background: rgba(59, 130, 246, 0.16); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3); }
-    .badge-purple { background: rgba(139, 92, 246, 0.18); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.35); }
-    .badge-amber { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
-    .badge-red { background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); }
-    .badge-gray { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
-
-    /* Forms Grid */
-    .forms-grid {
-      display: grid;
-      grid-template-columns: 1.2fr 0.8fr;
-      gap: 20px;
-      margin-bottom: 24px;
-    }
-    .form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
+    /* Form Styles */
+    .form-group {
+      margin-bottom: 16px;
     }
     label {
       display: block;
       font-size: 12px;
       font-weight: 600;
       color: #cbd5e1;
-      margin-top: 10px;
-      margin-bottom: 4px;
+      margin-bottom: 6px;
     }
-    input, textarea {
+    input[type="text"], input[type="email"], input[type="number"], textarea {
       width: 100%;
-      padding: 8px 11px;
-      border-radius: 7px;
+      padding: 10px 14px;
+      border-radius: 8px;
       border: 1px solid var(--border);
       background: #0f172a;
       color: #fff;
       font-size: 13px;
+      outline: none;
+      transition: border-color 0.2s;
     }
-    textarea { font-family: monospace; font-size: 12px; }
+    input:focus, textarea:focus {
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+    }
     .alert {
-      margin-top: 12px;
-      padding: 10px 14px;
+      padding: 12px 16px;
       border-radius: 8px;
       font-size: 13px;
+      margin-top: 14px;
       display: none;
     }
     .alert.show { display: block; }
-    .alert-ok { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; }
-    .alert-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; }
+    .alert-ok { background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; }
+    .alert-err { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; }
 
-    .avatar {
-      width: 28px;
-      height: 28px;
-      border-radius: 999px;
-      background: #334155;
-      color: #38bdf8;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 700;
-      font-size: 12px;
+    /* API Documentation Snippet Cards */
+    .api-card {
+      background: #0c1220;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .endpoint-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 5px;
+      font-family: monospace;
       margin-right: 8px;
     }
-    @media (max-width: 960px) {
+    .badge-get { background: #0284c7; color: #fff; }
+    .badge-post { background: #059669; color: #fff; }
+    .code-block {
+      background: #050811;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 14px;
+      color: #38bdf8;
+      font-size: 12px;
+      overflow-x: auto;
+      margin: 10px 0;
+      position: relative;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: var(--card-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { color: #fff; background: var(--primary); }
+
+    /* Modal System */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(4px);
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      width: 100%;
+      max-width: 900px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+      animation: modalSlide 0.2s ease-out;
+    }
+    @keyframes modalSlide {
+      from { transform: scale(0.96); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+    .modal-header {
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-header h3 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 800;
+      color: #fff;
+    }
+    .modal-close {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      font-size: 20px;
+      cursor: pointer;
+      padding: 4px;
+    }
+    .modal-close:hover { color: #fff; }
+    .modal-body {
+      padding: 24px;
+      overflow-y: auto;
+      flex-grow: 1;
+    }
+
+    @media (max-width: 1200px) {
+      .kpi-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 900px) {
+      .sidebar { width: 70px; }
+      .brand-text, .nav-btn span, .nav-badge, .nav-label, .sidebar-footer { display: none; }
+      .main-wrapper { margin-left: 70px; }
       .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-      .forms-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
 
-  <!-- Top Navbar -->
-  <header class="navbar">
-    <div class="brand">
-      <div class="brand-logo">C</div>
-      <div>
-        <div>VHPS Canva Service</div>
-        <div style="font-size:11px; color:var(--muted); font-weight:500;">Hệ thống Quản trị Team, Thành viên & Đơn hàng tự động</div>
-      </div>
-    </div>
-    <div class="nav-actions">
-      <button class="btn btn-outline" onclick="loadDashboard(false)">🔄 Làm mới nhanh</button>
-      <button class="btn btn-purple" id="btnScanAll" onclick="scanAllFromCanva()">⚡ Quét đồng bộ trực tiếp từ Canva</button>
-    </div>
-  </header>
-
-  <main class="container">
-    <!-- KPI Summary Row -->
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Số Team Đang Mở Bán</div>
-        <div class="kpi-value" id="kpiTeams">-</div>
-        <div class="kpi-sub" id="kpiSessions">Tài khoản: -</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Tổng Số Ghế (Tự động quét)</div>
-        <div class="kpi-value" id="kpiCapacity">-</div>
-        <div class="kpi-sub">Lấy trực tiếp từ gói Canva</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Thành Viên Trong Team (Members)</div>
-        <div class="kpi-value" style="color:#60a5fa;" id="kpiMembers">-</div>
-        <div class="kpi-sub" id="kpiMembersPct">Đã tham gia vào đội</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Ghế Trống Khả Dụng (Free Seats)</div>
-        <div class="kpi-value" style="color:#34d399;" id="kpiFree">-</div>
-        <div class="kpi-sub" id="kpiPending">Đang chờ (Pending): -</div>
+  <!-- Left Sidebar Navigation -->
+  <aside class="sidebar">
+    <div class="brand-section">
+      <div class="brand-icon">C</div>
+      <div class="brand-text">
+        <h1>VHPS Canva Pro</h1>
+        <span>Multi-Team Hub</span>
       </div>
     </div>
 
-    <!-- Teams & Full Member Roster Section -->
-    <div class="section-title">
-      <span>👥 Danh sách Đội (Teams) & Thành viên chi tiết trên Canva</span>
-    </div>
-    <div id="teamsContainer">
-      <div class="card" style="color:var(--muted);">Đang tải dữ liệu đội nhóm và danh sách thành viên...</div>
+    <div class="nav-menu">
+      <div class="nav-label">Quản Trị</div>
+      <button class="nav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+        <span>Tổng Quan</span>
+      </button>
+
+      <button class="nav-btn" data-tab="teams" onclick="switchTab('teams')">
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+        <span>Quản Lý Đội</span>
+        <span class="nav-badge" id="navTeamCount">0</span>
+      </button>
+
+      <button class="nav-btn" data-tab="import" onclick="switchTab('import')">
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+        <span>Nạp Cookie Team</span>
+      </button>
+
+      <div class="nav-label">Vận Hành</div>
+      <button class="nav-btn" data-tab="invites" onclick="switchTab('invites')">
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"/></svg>
+        <span>Đơn Hàng & Lời Mời</span>
+        <span class="nav-badge" id="navOrderCount">0</span>
+      </button>
+
+      <button class="nav-btn" data-tab="api" onclick="switchTab('api')">
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
+        <span>Tích Hợp API</span>
+        <span class="nav-badge" style="background:#10b981; color:#fff;">Ready</span>
+      </button>
     </div>
 
-    <!-- Operations Forms: Cookie Import & Test Invite -->
-    <div class="section-title">
-      <span>⚙️ Thao tác Nạp Cookie & Gửi Lời Mời</span>
-    </div>
-    <div class="forms-grid">
-      <!-- Form 1: Cookie Import -->
-      <div class="card" style="margin-bottom:0;">
-        <h3 style="margin:0 0 6px; font-size:16px;">1. Nạp Cookie Canva & Tự động nhận diện Team</h3>
-        <div style="font-size:12px; color:var(--muted); margin-bottom:12px; line-height:1.5;">
-          Chỉ cần nhập <strong>Mã Brand ID</strong> và dán <strong>Raw Cookie</strong>. Toàn bộ thông tin: Tên đội, Email chủ tài khoản, Tổng số ghế (Capacity), Danh sách thành viên sẽ được hệ thống tự động bóc tách từ Canva.
+    <div class="sidebar-footer">
+      <div class="status-pill-card">
+        <div class="status-row">
+          <span style="color:var(--text-muted);">API Service :8080</span>
+          <span><span class="dot"></span> Online</span>
         </div>
-        <form id="quickForm">
-          <div>
-            <label>Mã Brand ID (x-canva-brand)</label>
-            <input type="text" name="external_team_id" value="BAHYANr--xI" placeholder="vd: BAHYANr--xI (hoặc để trống để tự động quét từ Cookie)" />
-          </div>
-          <div style="margin-top:10px;">
-            <label>Raw Cookie (Dán nguyên chuỗi Cookie từ F12 Network vào đây)</label>
-            <textarea name="raw_cookie" rows="5" placeholder="CDI=...; __cuid=...; CAZ=...; CB=..." required></textarea>
-          </div>
-          <div style="margin-top:14px;">
-            <button type="submit" class="btn" style="width:100%; justify-content:center;">💾 Nạp Cookie & Quét Team Tự Động</button>
-          </div>
-        </form>
-        <div id="quickAlert" class="alert"></div>
-      </div>
-
-      <!-- Form 2: Send Invite -->
-      <div class="card" style="margin-bottom:0;">
-        <h3 style="margin:0 0 6px; font-size:16px;">2. Gửi Lời Mời Canva (Tạo đơn hàng)</h3>
-        <div style="font-size:12px; color:var(--muted); margin-bottom:10px;">
-          Tiếp nhận đơn vào hệ thống, giữ ghế tự động và kích hoạt Worker gửi lời mời.
+        <div class="status-row">
+          <span style="color:var(--text-muted);">iToken :8787</span>
+          <span><span class="dot"></span> Ready</span>
         </div>
-        <form id="testInviteForm">
-          <label>Mã đơn hàng (Order Code)</label>
-          <input type="text" name="order_code" value="DH_TEST_02" required />
-          <label>Email khách hàng cần mời vào Canva</label>
-          <input type="email" name="email" placeholder="khachhang@gmail.com" required />
-          <div class="form-row">
+        <div class="status-row">
+          <span style="color:var(--text-muted);">Worker Bot</span>
+          <span><span class="dot"></span> Active</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Content Wrapper -->
+  <div class="main-wrapper">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="page-title">
+        <h2 id="topbarTitle">📊 Tổng Quan Hệ Thống</h2>
+        <p id="topbarSub">Theo dõi số lượng đội, dung lượng ghế và phân bổ đơn hàng tự động</p>
+      </div>
+      <div class="top-actions">
+        <button class="btn btn-outline btn-sm" onclick="loadDashboard(false)">🔄 Làm Mới Nhanh</button>
+        <button class="btn btn-purple btn-sm" id="btnScanAll" onclick="scanAllFromCanva()">⚡ Quét Tất Cả Từ Canva</button>
+        <button class="btn btn-success btn-sm" onclick="openTestInviteModal()">🚀 Gửi Lời Mời Mới</button>
+      </div>
+    </header>
+
+    <!-- Main Content Area with Tabs -->
+    <main class="content-area">
+
+      <!-- TAB 1: DASHBOARD -->
+      <section id="tab-dashboard" class="tab-panel active">
+        <!-- KPI Cards -->
+        <div class="kpi-grid">
+          <div class="kpi-card green">
+            <div class="kpi-label">Ghế Trống Khả Dụng <span>🟢</span></div>
+            <div class="kpi-val" id="kpiFree" style="color:#34d399;">-</div>
+            <div class="kpi-sub" id="kpiFreeSub">Sẵn sàng nhận đơn mới</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Tổng Ghế Cấp Phép <span>💺</span></div>
+            <div class="kpi-val" id="kpiTotalCapacity">-</div>
+            <div class="kpi-sub" id="kpiTotalCapSub">Toàn bộ các đội cộng dồn</div>
+          </div>
+          <div class="kpi-card cyan">
+            <div class="kpi-label">Thành Viên Đang Dùng <span>👤</span></div>
+            <div class="kpi-val" id="kpiTotalMembers" style="color:#38bdf8;">-</div>
+            <div class="kpi-sub" id="kpiMembersSub">Đang hoạt động trong team</div>
+          </div>
+          <div class="kpi-card amber">
+            <div class="kpi-label">Lời Mời Đang Chờ <span>⏳</span></div>
+            <div class="kpi-val" id="kpiPending" style="color:#fbbf24;">-</div>
+            <div class="kpi-sub">Khách chưa bấm chấp nhận</div>
+          </div>
+          <div class="kpi-card purple">
+            <div class="kpi-label">Tổng Số Đội (Teams) <span>👥</span></div>
+            <div class="kpi-val" id="kpiTotalTeams" style="color:#c084fc;">-</div>
+            <div class="kpi-sub" id="kpiTeamsSub">Đang kết nối</div>
+          </div>
+        </div>
+
+        <!-- Overall Capacity Progress -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Tỷ Lệ Lấp Đầy Toàn Hệ Thống</div>
+            <div id="overallPercent" style="font-size:14px; font-weight:700; color:#38bdf8;">- %</div>
+          </div>
+          <div class="bar-track" style="height:12px;">
+            <div class="bar-members" id="overallBarMembers" style="width:0%;"></div>
+            <div class="bar-pending" id="overallBarPending" style="width:0%;"></div>
+          </div>
+          <div style="display:flex; gap:20px; font-size:12px; margin-top:10px; color:var(--text-muted);">
+            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#3b82f6; border-radius:2px;"></span> Thành viên đang dùng</div>
+            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#f59e0b; border-radius:2px;"></span> Đang chờ (Pending)</div>
+            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#0f172a; border:1px solid #334155; border-radius:2px;"></span> Ghế trống sẵn sàng</div>
+          </div>
+        </div>
+
+        <!-- Top Teams Overview & Recent Invites Row -->
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
+          <!-- Top Teams with Most Free Seats -->
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div class="card-title">Top Đội Còn Nhiều Ghế Nhất</div>
+              <button class="btn btn-outline btn-sm" onclick="switchTab('teams')">Xem Tất Cả Đội →</button>
+            </div>
+            <div id="topTeamsContainer" style="display:flex; flex-direction:column; gap:10px;">
+              <div style="color:var(--text-muted); font-size:13px;">Đang tải danh sách đội...</div>
+            </div>
+          </div>
+
+          <!-- Recent Invites Activity -->
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div class="card-title">Đơn Hàng Gần Đây</div>
+              <button class="btn btn-outline btn-sm" onclick="switchTab('invites')">Xem Tất Cả Đơn →</button>
+            </div>
+            <div id="recentOrdersContainer" style="display:flex; flex-direction:column; gap:8px;">
+              <div style="color:var(--text-muted); font-size:13px;">Đang tải đơn hàng...</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: TEAMS MANAGEMENT (MULTI-TEAM HUB) -->
+      <section id="tab-teams" class="tab-panel">
+        <!-- Toolbar for Many Teams -->
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <div class="search-box">
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+              <input type="text" id="teamSearchInput" placeholder="Tìm tên đội, Brand ID, email..." oninput="filterTeams()" />
+            </div>
+            <select class="filter-select" id="teamStatusFilter" onchange="filterTeams()">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="active">Đang hoạt động</option>
+              <option value="paused">Tạm dừng nhận đơn</option>
+              <option value="available">Còn ghế trống</option>
+              <option value="full">Đã đầy ghế</option>
+            </select>
+          </div>
+          <div class="toolbar-right">
+            <button class="btn btn-outline btn-sm" id="btnToggleView" onclick="toggleTeamsView()">📋 Chuyển sang dạng Bảng</button>
+            <button class="btn btn-sm" onclick="switchTab('import')">➕ Nạp Thêm Team Mới</button>
+          </div>
+        </div>
+
+        <!-- Teams Grid View -->
+        <div id="teamsGridContainer" class="teams-grid">
+          <div style="color:var(--text-muted); font-size:14px;">Đang tải dữ liệu đội nhóm...</div>
+        </div>
+
+        <!-- Teams Table View (Alternative) -->
+        <div id="teamsTableContainer" class="table-container" style="display:none;">
+          <table>
+            <thead>
+              <tr>
+                <th># ID</th>
+                <th>Tên Đội Canva</th>
+                <th>Mã Brand ID</th>
+                <th>Tổng Ghế</th>
+                <th>Đang Dùng</th>
+                <th>Đang Chờ</th>
+                <th>Ghế Trống</th>
+                <th>Trạng Thái</th>
+                <th>Lần Quét Cuối</th>
+                <th>Thao Tác</th>
+              </tr>
+            </thead>
+            <tbody id="teamsTableBody">
+              <tr><td colspan="10" style="text-align:center; color:var(--text-muted);">Đang tải...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: COOKIE IMPORT -->
+      <section id="tab-import" class="tab-panel">
+        <div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:24px;">
+          <!-- Left: Import Form -->
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div class="card-title">Nạp Cookie Canva & Tự Động Quét Team</div>
+            </div>
+            <p style="font-size:13px; color:var(--text-muted); margin-top:-10px; margin-bottom:18px;">
+              Chỉ cần dán <strong>Raw Cookie</strong> từ Canva. Hệ thống sẽ tự động bóc tách <strong>Brand ID, Tên Đội, Tổng ghế tối đa (Capacity)</strong> và toàn bộ danh sách Member/Pending.
+            </p>
+            <form id="quickForm">
+              <div class="form-group">
+                <label>Mã Brand ID (x-canva-brand)</label>
+                <input type="text" name="external_team_id" placeholder="Để trống hệ thống sẽ tự động quét từ Cookie (vd: BAHYANr--xI)" />
+                <span style="font-size:11px; color:var(--text-dim); margin-top:4px; display:block;">Không bắt buộc — nếu để trống hệ thống sẽ tự động giải mã từ cookie `CB` hoặc `CAU`.</span>
+              </div>
+              <div class="form-group">
+                <label>Raw Cookie (Dán toàn bộ Cookie từ Network F12 vào đây) *</label>
+                <textarea name="raw_cookie" rows="8" placeholder="CDI=...; __cuid=...; CAZ=...; CB=..." required></textarea>
+              </div>
+              <button type="submit" class="btn" style="width:100%; justify-content:center; padding:12px; font-size:14px;">
+                💾 Nạp Cookie & Quét Team Tự Động
+              </button>
+            </form>
+            <div id="quickAlert" class="alert"></div>
+          </div>
+
+          <!-- Right: Instructions Card -->
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div class="card-title">💡 Hướng Dẫn Lấy Cookie Canva (3 Bước)</div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:16px; font-size:13px; color:#cbd5e1;">
+              <div style="display:flex; gap:12px;">
+                <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">1</div>
+                <div>
+                  <strong>Đăng nhập Canva</strong> bằng tài khoản quản lý đội (Owner/Admin) trên trình duyệt máy tính (Chrome/Edge).
+                </div>
+              </div>
+              <div style="display:flex; gap:12px;">
+                <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">2</div>
+                <div>
+                  Nhấn <code>F12</code> mở Developer Tools, chuyển sang tab <strong>Network</strong>, lọc ô tìm kiếm chữ <code>ajax</code> hoặc <code>brands</code> rồi bấm F5 tải lại trang.
+                </div>
+              </div>
+              <div style="display:flex; gap:12px;">
+                <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">3</div>
+                <div>
+                  Bấm vào 1 request bất kỳ, cuộn tới phần <strong>Request Headers</strong>, copy toàn bộ giá trị sau <code>cookie: ...</code> và dán vào ô bên trái!
+                </div>
+              </div>
+
+              <div style="background:var(--card-subtle); border-radius:8px; padding:14px; margin-top:8px; border:1px solid var(--border);">
+                <div style="font-weight:700; color:#38bdf8; margin-bottom:6px;">Lợi ích tự động:</div>
+                <ul style="margin:0; padding-left:18px; line-height:1.6; color:var(--text-muted);">
+                  <li>Không cần gõ email chủ hay tên đội thủ công.</li>
+                  <li>Tự động cập nhật số thành viên hiện tại và số ghế trống.</li>
+                  <li>Tự động mã hóa lưu trữ an toàn bằng khóa AES Fernet.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: ORDERS & INVITES -->
+      <section id="tab-invites" class="tab-panel">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <div class="search-box">
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+              <input type="text" id="orderSearchInput" placeholder="Tìm mã đơn hàng, email khách..." oninput="filterOrders()" />
+            </div>
+            <select class="filter-select" id="orderStatusFilter" onchange="filterOrders()">
+              <option value="all">Tất cả trạng thái đơn</option>
+              <option value="invited">ĐÃ GỬI THƯ MỜI (INVITED)</option>
+              <option value="joined">ĐÃ VÀO ĐỘI (JOINED)</option>
+              <option value="queued">ĐANG CHỜ (QUEUED)</option>
+              <option value="failed">THẤT BẠI (FAILED)</option>
+              <option value="expired">HẾT HẠN (EXPIRED)</option>
+            </select>
+          </div>
+          <div class="toolbar-right">
+            <button class="btn btn-success btn-sm" onclick="openTestInviteModal()">🚀 Gửi Lời Mời Mới</button>
+          </div>
+        </div>
+
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Mã Đơn Hàng</th>
+                <th>Email Khách</th>
+                <th>Đội Chỉ Định</th>
+                <th>Trạng Thái Đơn</th>
+                <th>Trạng Thái Ghế</th>
+                <th>Thời Gian Tham Gia</th>
+                <th>Lần Thử</th>
+                <th>Chi Tiết / Lỗi</th>
+                <th>Thao Tác</th>
+              </tr>
+            </thead>
+            <tbody id="invitesTableBody">
+              <tr><td colspan="10" style="text-align:center; color:var(--text-muted);">Đang tải danh sách đơn hàng...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 5: API DOCUMENTATION & INTEGRATION HUB -->
+      <section id="tab-api" class="tab-panel">
+        <!-- Credentials Card -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🔑 Thông Tin Tích Hợp API Ngoài</div>
+            <a href="http://127.0.0.1:8080/docs" target="_blank" class="btn btn-outline btn-sm">
+              📖 Mở Swagger UI Interactive Docs (Cổng :8080) ↗
+            </a>
+          </div>
+          <p style="font-size:13px; color:var(--text-muted); margin-top:-8px;">
+            Sử dụng các thông tin này để đấu nối dịch vụ bán hàng bên ngoài (Shop, Telegram Bot, CRM, n8n, Webhook) với hệ thống Canva:
+          </p>
+
+          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:16px; margin-top:16px;">
+            <div style="background:var(--card-subtle); padding:14px; border-radius:8px; border:1px solid var(--border);">
+              <div style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">Base URL API</div>
+              <div style="font-size:14px; font-weight:700; color:#38bdf8; margin-top:4px;" id="apiBaseUrl">http://127.0.0.1:8080/v1</div>
+            </div>
+            <div style="background:var(--card-subtle); padding:14px; border-radius:8px; border:1px solid var(--border); grid-column: span 2;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">API Secret Key (X-API-Key / Bearer)</span>
+                <button class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="copyApiKey()">Sao chép Key</button>
+              </div>
+              <div style="font-size:13px; font-family:monospace; color:#34d399; margin-top:4px; word-break:break-all;" id="apiKeyDisplay">
+                6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Endpoints Documentation -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">📡 Danh Sách API Endpoints Cho Hệ Thống Ngoài</div>
+          </div>
+
+          <!-- API 1: Check Stock -->
+          <div class="api-card">
             <div>
-              <label>Pool</label>
+              <span class="endpoint-badge badge-get">GET</span>
+              <strong style="color:#fff;">/v1/stock?pool=canva_default</strong> — Lấy Số Ghế Trống Khả Dụng
+            </div>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+              Dùng cho Web shop / Bot kiểm tra tồn kho ghế trước khi nhận tiền của khách.
+            </div>
+            <div class="code-block">
+              <button class="copy-btn" onclick="copySnippet(this)">Copy</button>
+curl -X GET "http://127.0.0.1:8080/v1/stock?pool=canva_default" \
+  -H "X-API-Key: 6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72"
+            </div>
+            <div style="font-size:11px; color:#94a3b8;">Response JSON (200 OK):</div>
+            <div class="code-block" style="color:#a7f3d0;">
+{"available": 16, "as_of": "2026-10-30T03:00:00Z", "inventory_revision": 5}
+            </div>
+          </div>
+
+          <!-- API 2: Create Invite (Order) -->
+          <div class="api-card">
+            <div>
+              <span class="endpoint-badge badge-post">POST</span>
+              <strong style="color:#fff;">/v1/invites</strong> — Tạo Đơn Hàng & Tự Động Gửi Lời Mời Canva
+            </div>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+              Khi khách thanh toán thành công, gọi API này để hệ thống giữ ghế và Worker gửi thư mời vào Canva.
+            </div>
+            <div class="code-block">
+              <button class="copy-btn" onclick="copySnippet(this)">Copy</button>
+curl -X POST "http://127.0.0.1:8080/v1/invites" \
+  -H "X-API-Key: 6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "order_code": "DH_1001",
+    "email": "customer@gmail.com",
+    "pool": "canva_default",
+    "attempt": 1
+  }'
+            </div>
+            <div style="font-size:11px; color:#94a3b8;">Response JSON (200 OK):</div>
+            <div class="code-block" style="color:#a7f3d0;">
+{"status": "queued", "service_accepted_at": "2026-10-30T03:00:00Z", "accepted_revision": 6, "wait_reason": null}
+            </div>
+          </div>
+
+          <!-- API 3: Get Invite Status -->
+          <div class="api-card">
+            <div>
+              <span class="endpoint-badge badge-get">GET</span>
+              <strong style="color:#fff;">/v1/invites/{order_code}</strong> — Tra Cứu Trạng Thái Đơn & Tiến Độ Vào Đội
+            </div>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+              Kiểm tra đơn hàng đã được gửi thư mời chưa (<code>invited</code>), hoặc khách đã vào đội chưa (<code>joined</code>).
+            </div>
+            <div class="code-block">
+              <button class="copy-btn" onclick="copySnippet(this)">Copy</button>
+curl -X GET "http://127.0.0.1:8080/v1/invites/DH_1001" \
+  -H "X-API-Key: 6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72"
+            </div>
+          </div>
+
+          <!-- API 4: List All Teams -->
+          <div class="api-card">
+            <div>
+              <span class="endpoint-badge badge-get">GET</span>
+              <strong style="color:#fff;">/v1/teams</strong> — Lấy Danh Sách Toàn Bộ Các Đội Canva & Ghế Trống
+            </div>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+              Dành cho dashboard bên ngoài theo dõi sức chứa của từng team con.
+            </div>
+            <div class="code-block">
+              <button class="copy-btn" onclick="copySnippet(this)">Copy</button>
+curl -X GET "http://127.0.0.1:8080/v1/teams" \
+  -H "X-API-Key: 6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72"
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- MODAL 1: TEAM ROSTER MODAL -->
+  <div id="rosterModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h3 id="modalTeamName">Chi Tiết Thành Viên Đội</h3>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:2px;" id="modalTeamSub">Mã Brand: -</div>
+        </div>
+        <button class="modal-close" onclick="closeRosterModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-sm btn-outline active" id="modalTabMembersBtn" onclick="switchModalTab('members')">Thành Viên (<span id="modalMembersCount">0</span>)</button>
+            <button class="btn btn-sm btn-outline" id="modalTabPendingBtn" onclick="switchModalTab('pending')">Lời Mời Đang Chờ (<span id="modalPendingCount">0</span>)</button>
+          </div>
+          <input type="text" id="modalSearchInput" placeholder="Tìm thành viên theo tên, email..." oninput="filterModalRoster()" style="width:240px; padding:6px 10px; font-size:12px;" />
+        </div>
+
+        <!-- Members Table -->
+        <div id="modalMembersContainer" class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>STT</th>
+                <th>Tên Thành Viên</th>
+                <th>Email</th>
+                <th>Vai Trò</th>
+                <th>Canva User ID</th>
+                <th>Thời Gian Vào</th>
+                <th>Mã Đơn</th>
+              </tr>
+            </thead>
+            <tbody id="modalMembersTableBody">
+              <tr><td colspan="7" style="text-align:center;">Đang tải...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Pending Table -->
+        <div id="modalPendingContainer" class="table-container" style="display:none;">
+          <table>
+            <thead>
+              <tr>
+                <th>Email Đang Chờ</th>
+                <th>Vai Trò</th>
+                <th>Thao Tác</th>
+              </tr>
+            </thead>
+            <tbody id="modalPendingTableBody">
+              <tr><td colspan="3" style="text-align:center;">Đang tải...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: QUICK TEST INVITE MODAL -->
+  <div id="inviteModal" class="modal-backdrop">
+    <div class="modal" style="max-width:500px;">
+      <div class="modal-header">
+        <h3>🚀 Gửi Lời Mời Canva (Tạo Đơn Hàng)</h3>
+        <button class="modal-close" onclick="closeTestInviteModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="modalInviteForm">
+          <div class="form-group">
+            <label>Mã Đơn Hàng (Order Code) *</label>
+            <input type="text" name="order_code" value="DH_TEST_03" required />
+          </div>
+          <div class="form-group">
+            <label>Email Khách Hàng *</label>
+            <input type="email" name="email" placeholder="khachhang@gmail.com" required />
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+            <div class="form-group">
+              <label>Pool Phân Bổ</label>
               <input type="text" name="pool" value="canva_default" required />
             </div>
-            <div>
-              <label>Lần thử (Attempt)</label>
+            <div class="form-group">
+              <label>Lần Thử (Attempt)</label>
               <input type="number" name="attempt" value="1" required />
             </div>
           </div>
-          <div style="margin-top:14px;">
-            <button type="submit" class="btn btn-success" style="width:100%; justify-content:center;">🚀 Gửi Lời Mời Canva Ngay</button>
+          <div style="margin-top:10px;">
+            <button type="submit" class="btn btn-success" style="width:100%; justify-content:center; padding:11px;">
+              Gửi Lời Mời Ngay
+            </button>
           </div>
         </form>
-        <div id="inviteAlert" class="alert"></div>
+        <div id="modalInviteAlert" class="alert"></div>
       </div>
     </div>
+  </div>
 
-    <!-- Orders / Invites Table -->
-    <div class="section-title">
-      <span>📦 Quản lý Đơn hàng & Trạng thái Lời mời (Invites)</span>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Mã Đơn Hàng</th>
-              <th>Email Khách</th>
-              <th>Pool / Team</th>
-              <th>Trạng Thái Đơn</th>
-              <th>Trạng Thái Ghế</th>
-              <th>Thời Gian Tham Gia</th>
-              <th>Số Lần Thử</th>
-              <th>Chi Tiết / Lỗi</th>
-              <th>Thao Tác</th>
-            </tr>
-          </thead>
-          <tbody id="invitesTableBody">
-            <tr><td colspan="10" style="text-align:center; color:var(--muted);">Đang tải...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </main>
-
+  <!-- JavaScript Application Logic -->
   <script>
-    let currentRosters = {}; // team_id -> { members: [], pending: [] }
-    let activeTabByTeam = {}; // team_id -> 'members' | 'pending'
-    let searchByTeam = {}; // team_id -> string
+    let _GLOBAL_TEAMS = [];
+    let _GLOBAL_INVITES = [];
+    let _CURRENT_MODAL_TEAM = null;
+    let _IS_GRID_VIEW = true;
 
     function esc(s) {
-      if (s === null || s === undefined) return '';
+      if (s == null) return '';
       return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    function roleBadge(role) {
-      const r = String(role || '').toUpperCase();
-      if (r === 'ADMIN' || r === 'OWNER' || r === 'A') return '<span class="badge badge-purple">Quản trị viên (ADMIN)</span>';
-      return '<span class="badge badge-blue">Thành viên đội (MEMBER)</span>';
+    function switchTab(tabId) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+
+      const targetPanel = document.getElementById('tab-' + tabId);
+      if (targetPanel) targetPanel.classList.add('active');
+
+      const targetBtn = document.querySelector(`.nav-btn[data-tab="${tabId}"]`);
+      if (targetBtn) targetBtn.classList.add('active');
+
+      // Update topbar titles
+      const titles = {
+        'dashboard': ['📊 Tổng Quan Hệ Thống', 'Theo dõi số lượng đội, dung lượng ghế và phân bổ đơn hàng tự động'],
+        'teams': ['👥 Quản Lý Đội Canva (Multi-Team Hub)', 'Quản lý toàn bộ danh sách các đội, sức chứa và kiểm tra thành viên'],
+        'import': ['➕ Nạp Cookie Canva & Tự Động Quét Team', 'Dán Cookie để hệ thống tự động bóc tách Brand ID và cấu hình đội'],
+        'invites': ['📦 Quản Lý Đơn Hàng & Lời Mời (Invites)', 'Theo dõi trạng thái gửi thư mời và xác nhận vào đội'],
+        'api': ['🔌 Cổng Tích Hợp API Ngoài', 'Tài liệu API, API Key và cURL mẫu để kết nối Web Shop / Bot ngoài'],
+      };
+      if (titles[tabId]) {
+        document.getElementById('topbarTitle').textContent = titles[tabId][0];
+        document.getElementById('topbarSub').textContent = titles[tabId][1];
+      }
     }
 
-    function statusBadge(st) {
-      const s = String(st || '').toLowerCase();
-      if (s === 'joined') return '<span class="badge badge-green">ĐÃ VÀO TEAM (JOINED)</span>';
-      if (s === 'invited') return '<span class="badge badge-blue">ĐÃ GỬI THƯ MỜI (INVITED)</span>';
-      if (s === 'queued') return '<span class="badge badge-amber">ĐANG TRONG HÀNG ĐỢI (QUEUED)</span>';
-      if (s === 'failed') return '<span class="badge badge-red">LỖI (FAILED)</span>';
-      if (s === 'expired') return '<span class="badge badge-amber">HẾT HẠN 30P (EXPIRED)</span>';
-      if (s === 'cancelled') return '<span class="badge badge-gray">ĐÃ HỦY (CANCELLED)</span>';
-      return '<span class="badge badge-gray">' + esc(st) + '</span>';
-    }
+    async function loadDashboard(fullScan = false) {
+      try {
+        const [teamsRes, invitesRes, configRes] = await Promise.all([
+          fetch('/admin/teams?include_roster=true'),
+          fetch('/admin/invites?reveal=true'),
+          fetch('/admin/config-summary'),
+        ]);
 
-    async function loadDashboard(forceScan = false) {
-      if (forceScan) {
-        await fetch('/admin/teams/scan-all', { method: 'POST' });
-      }
-      const [sRes, tRes, iRes] = await Promise.all([
-        fetch('/admin/sessions').then(r => r.json()),
-        fetch('/admin/teams?include_roster=1').then(r => r.json()),
-        fetch('/admin/invites?reveal=1').then(r => r.json()),
-      ]);
+        const teamsData = await teamsRes.json();
+        const invitesData = await invitesRes.json();
+        const configData = await configRes.json();
 
-      const sessions = sRes.sessions || [];
-      const teams = tRes.teams || [];
-      const invites = iRes.invites || [];
+        _GLOBAL_TEAMS = teamsData.teams || [];
+        _GLOBAL_INVITES = invitesData.invites || [];
 
-      // Update KPIs
-      const activeTeams = teams.filter(t => t.sheet_enabled && !t.ops_paused && t.health === 'ok');
-      const totalCap = teams.reduce((acc, t) => acc + (t.capacity_detected || 0), 0);
-      const totalMem = teams.reduce((acc, t) => acc + (t.members_count || 0), 0);
-      const totalPen = teams.reduce((acc, t) => acc + (t.pending_count || 0), 0);
-      const totalFree = teams.reduce((acc, t) => acc + (t.free_seats || 0), 0);
-
-      document.getElementById('kpiTeams').textContent = activeTeams.length + ' / ' + teams.length;
-      document.getElementById('kpiSessions').textContent = 'Tài khoản đã nạp: ' + sessions.length;
-      document.getElementById('kpiCapacity').textContent = totalCap + ' ghế';
-      document.getElementById('kpiMembers').textContent = totalMem + ' người';
-      document.getElementById('kpiMembersPct').textContent = totalCap > 0
-        ? ('Chiếm ' + Math.round((totalMem / totalCap) * 100) + '% tổng số ghế')
-        : 'Chưa có dữ liệu ghế';
-      document.getElementById('kpiFree').textContent = totalFree + ' ghế trống';
-      document.getElementById('kpiPending').textContent = 'Đang chờ chấp nhận (Pending): ' + totalPen + ' lời mời';
-
-      // Cache rosters
-      for (const t of teams) {
-        if (t.roster) {
-          currentRosters[t.id] = t.roster;
-        }
-        if (!activeTabByTeam[t.id]) activeTabByTeam[t.id] = 'members';
-        if (searchByTeam[t.id] === undefined) searchByTeam[t.id] = '';
-      }
-
-      renderTeams(teams, sessions);
-      renderInvites(invites);
-    }
-
-    function renderTeams(teams, sessions) {
-      const container = document.getElementById('teamsContainer');
-      if (!teams.length) {
-        container.innerHTML = '<div class="card" style="color:var(--muted);">Chưa có Team nào. Hãy nạp Cookie ở bên dưới để hệ thống tự động tạo Team và quét danh sách thành viên.</div>';
-        return;
-      }
-
-      const sessMap = {};
-      for (const s of sessions) sessMap[s.id] = s;
-
-      container.innerHTML = teams.map(t => {
-        const sess = sessMap[t.account_id] || {};
-        const cap = t.capacity_detected || 0;
-        const memCount = t.members_count || 0;
-        const penCount = t.pending_count || 0;
-        const freeCount = t.free_seats || 0;
-        const memPct = cap > 0 ? Math.min(100, (memCount / cap) * 100) : 0;
-        const penPct = cap > 0 ? Math.min(100 - memPct, (penCount / cap) * 100) : 0;
-
-        const tab = activeTabByTeam[t.id] || 'members';
-        const q = (searchByTeam[t.id] || '').trim().toLowerCase();
-        const roster = currentRosters[t.id] || { members: [], pending: [] };
-        const membersList = (roster.members || []).filter(m =>
-          !q ||
-          (m.email && m.email.toLowerCase().includes(q)) ||
-          (m.display_name && m.display_name.toLowerCase().includes(q)) ||
-          (m.role && m.role.toLowerCase().includes(q))
-        );
-        const pendingList = (roster.pending || []).filter(p =>
-          !q || (p.email && p.email.toLowerCase().includes(q))
-        );
-
-        let tableHtml = '';
-        if (tab === 'members') {
-          if (!membersList.length) {
-            tableHtml = '<div style="padding:20px; text-align:center; color:var(--muted);">Không tìm thấy thành viên nào khớp bộ lọc.</div>';
-          } else {
-            tableHtml = `
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th style="width:60px;">STT</th>
-                      <th>Tên Thành Viên</th>
-                      <th>Email Thành Viên</th>
-                      <th>Vai Trò Trong Team</th>
-                      <th>Thời Gian Tham Gia</th>
-                      <th>Canva User ID</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${membersList.map((m, idx) => {
-                      const init = (m.display_name || m.email || '?').trim().charAt(0).toUpperCase();
-                      const joinDisplay = m.joined_at
-                        ? `<span class="badge badge-green" style="font-size:12px;">🕒 ${new Date(m.joined_at).toLocaleString('vi-VN')}</span>`
-                        : (m.is_initial
-                            ? '<span class="badge badge-gray" title="Đã có trong team trước khi hệ thống theo dõi">Thành viên ban đầu</span>'
-                            : (m.first_seen_at
-                                ? `<span class="badge badge-blue" style="font-size:12px;">🕒 ${new Date(m.first_seen_at).toLocaleString('vi-VN')}</span>`
-                                : '<span style="color:var(--muted);">-</span>'));
-                      const orderDisplay = m.order_code
-                        ? `<div style="font-size:11px; color:#38bdf8; font-family:monospace; margin-top:2px;">Mã đơn: ${esc(m.order_code)}</div>`
-                        : '';
-                      return `
-                        <tr>
-                          <td style="color:var(--muted); font-weight:600;">#${idx + 1}</td>
-                          <td style="font-weight:600;">
-                            <span class="avatar">${esc(init)}</span>${esc(m.display_name || '(Chưa đặt tên)')}
-                          </td>
-                          <td style="font-family:monospace; color:#38bdf8;">${esc(m.email || '')}</td>
-                          <td>${roleBadge(m.role)}</td>
-                          <td>${joinDisplay}${orderDisplay}</td>
-                          <td style="font-family:monospace; color:var(--muted); font-size:12px;">${esc(m.user_id || '-')}</td>
-                        </tr>
-                      `;
-                    }).join('')}
-                  </tbody>
-                </table>
-              </div>
-            `;
-          }
-        } else {
-          if (!pendingList.length) {
-            tableHtml = '<div style="padding:20px; text-align:center; color:var(--muted);">Hiện không có lời mời nào đang chờ (Pending) trên Canva.</div>';
-          } else {
-            tableHtml = `
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th style="width:60px;">STT</th>
-                      <th>Email Đang Chờ Chấp Nhận</th>
-                      <th>Vai Trò Đã Mời</th>
-                      <th>Mã Lời Mời (Token)</th>
-                      <th style="text-align:right;">Thao Tác</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${pendingList.map((p, idx) => `
-                      <tr>
-                        <td style="color:var(--muted); font-weight:600;">#${idx + 1}</td>
-                        <td style="font-family:monospace; color:#fbbf24; font-weight:600;">${esc(p.email)}</td>
-                        <td>${roleBadge(p.role)}</td>
-                        <td style="font-family:monospace; color:var(--muted); font-size:12px;">${esc(p.token || '-')}</td>
-                        <td style="text-align:right;">
-                          <button class="btn btn-danger btn-sm" onclick="revokeCanvaPending(${t.id}, '${esc(p.email)}')">🗑 Thu hồi lời mời trên Canva</button>
-                        </td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-            `;
-          }
+        // Update API Tab credentials
+        if (configData.api_key) {
+          document.getElementById('apiKeyDisplay').textContent = configData.api_key;
         }
 
-        return `
-          <div class="card">
-            <div class="team-header">
-              <div>
-                <div class="team-title">
-                  <span>${esc(t.team_name || 'Canva Team')}</span>
-                  ${t.ops_paused
-                    ? '<span class="badge badge-red">ĐANG TẠM DỪNG (OPS PAUSED)</span>'
-                    : '<span class="badge badge-green">ĐANG MỞ BÁN</span>'}
-                  <span class="badge badge-blue">Pool: ${esc(t.pool)}</span>
-                </div>
-                <div class="team-meta">
-                  <span>Brand ID: <code>${esc(t.external_team_id)}</code></span>
-                  <span>Chủ sở hữu: <strong>${esc(sess.owner_email || sess.label || '-')}</strong></span>
-                  <span>Đồng bộ lúc: ${esc(t.profile_synced_at ? new Date(t.profile_synced_at).toLocaleString('vi-VN') : '-')}</span>
-                </div>
-              </div>
-              <div style="display:flex; gap:8px;">
-                <button class="btn btn-outline btn-sm" onclick="scanAllFromCanva()">🔄 Quét lại từ Canva</button>
-                <button class="btn ${t.ops_paused ? 'btn-success' : 'btn-danger'} btn-sm" onclick="toggleOpsPause(${t.id}, ${!t.ops_paused})">
-                  ${t.ops_paused ? '▶ Mở bán lại Team' : '⏸ Tạm dừng bán'}
-                </button>
-              </div>
-            </div>
+        renderKPIs();
+        renderTeams();
+        renderInvites();
+        renderDashboardWidgets();
 
-            <!-- Progress bar -->
-            <div class="seat-bar-wrap">
-              <div class="seat-stats">
-                <div>
-                  <span style="color:#60a5fa;">● Đã vào Team: <strong>${memCount} thành viên</strong></span>
-                  <span style="margin-left:16px; color:#fbbf24;">● Đang chờ (Pending): <strong>${penCount} lời mời</strong></span>
-                  <span style="margin-left:16px; color:#34d399;">● Ghế trống còn lại: <strong>${freeCount} ghế</strong></span>
-                </div>
-                <div>Tổng số ghế tối đa (Canva Capacity): <strong>${cap} ghế</strong></div>
-              </div>
-              <div class="progress-track">
-                <div class="progress-members" style="width:${memPct}%" title="Members: ${memCount}"></div>
-                <div class="progress-pending" style="width:${penPct}%" title="Pending: ${penCount}"></div>
-              </div>
-            </div>
+        document.getElementById('navTeamCount').textContent = _GLOBAL_TEAMS.length;
+        document.getElementById('navOrderCount').textContent = _GLOBAL_INVITES.length;
+      } catch (err) {
+        console.error('Lỗi tải dữ liệu:', err);
+      }
+    }
 
-            <!-- Tabs & Filter -->
-            <div class="tabs">
-              <div class="tab-group">
-                <button class="tab-btn ${tab === 'members' ? 'active' : ''}" onclick="switchTeamTab(${t.id}, 'members')">
-                  👤 Danh sách Thành viên (${memCount})
-                </button>
-                <button class="tab-btn ${tab === 'pending' ? 'active' : ''}" onclick="switchTeamTab(${t.id}, 'pending')">
-                  ⏳ Lời mời đang chờ trên Canva (${penCount})
-                </button>
-              </div>
-              <input
-                type="text"
-                class="search-input"
-                placeholder="🔍 Tìm kiếm theo tên, email hoặc vai trò..."
-                value="${esc(searchByTeam[t.id] || '')}"
-                oninput="filterTeamRoster(${t.id}, this.value)"
-              />
-            </div>
+    function renderKPIs() {
+      let totalCap = 0;
+      let totalMembers = 0;
+      let totalPending = 0;
+      let totalFree = 0;
+      let activeTeams = 0;
 
-            ${tableHtml}
+      for (const t of _GLOBAL_TEAMS) {
+        const cap = t.capacity_override || t.capacity_detected || 0;
+        const mem = t.members_count || 0;
+        const pend = t.pending_count || 0;
+        const free = t.free_seats || 0;
+
+        totalCap += cap;
+        totalMembers += mem;
+        totalPending += pend;
+        if (!t.ops_paused) {
+          totalFree += free;
+          activeTeams++;
+        }
+      }
+
+      document.getElementById('kpiFree').textContent = totalFree + ' ghế';
+      document.getElementById('kpiTotalCapacity').textContent = totalCap + ' ghế';
+      document.getElementById('kpiTotalMembers').textContent = totalMembers;
+      document.getElementById('kpiPending').textContent = totalPending;
+      document.getElementById('kpiTotalTeams').textContent = _GLOBAL_TEAMS.length;
+      document.getElementById('kpiTeamsSub').textContent = `${activeTeams} đội đang hoạt động`;
+
+      const usedTotal = totalMembers + totalPending;
+      const pct = totalCap > 0 ? Math.min(100, Math.round((usedTotal / totalCap) * 100)) : 0;
+      document.getElementById('overallPercent').textContent = `${pct}% đã lấp đầy`;
+
+      const memPct = totalCap > 0 ? (totalMembers / totalCap) * 100 : 0;
+      const pendPct = totalCap > 0 ? (totalPending / totalCap) * 100 : 0;
+      document.getElementById('overallBarMembers').style.width = memPct + '%';
+      document.getElementById('overallBarPending').style.width = pendPct + '%';
+    }
+
+    function renderDashboardWidgets() {
+      // 1. Top teams with most free seats
+      const sortedTeams = [..._GLOBAL_TEAMS].sort((a, b) => (b.free_seats || 0) - (a.free_seats || 0)).slice(0, 4);
+      const topContainer = document.getElementById('topTeamsContainer');
+      if (sortedTeams.length === 0) {
+        topContainer.innerHTML = '<div style="color:var(--text-muted); font-size:13px;">Chưa có đội nào. Hãy nạp cookie ở Tab ➕ Nạp Cookie Team!</div>';
+      } else {
+        topContainer.innerHTML = sortedTeams.map(t => `
+          <div style="background:var(--card-subtle); border:1px solid var(--border-subtle); border-radius:8px; padding:10px 14px; display:flex; align-items:center; justify-content:space-between;">
+            <div>
+              <div style="font-weight:700; color:#fff; font-size:14px;">${esc(t.team_name || t.external_team_id)}</div>
+              <div style="font-size:11px; color:var(--text-dim); margin-top:2px;">Brand: <code>${esc(t.external_team_id)}</code></div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-weight:800; font-size:15px; color:#34d399;">${t.free_seats ?? 0} ghế trống</div>
+              <div style="font-size:11px; color:var(--text-muted);">${t.members_count ?? 0}/${t.capacity_detected ?? 0} thành viên</div>
+            </div>
           </div>
-        `;
-      }).join('');
+        `).join('');
+      }
+
+      // 2. Recent orders
+      const recentInvites = _GLOBAL_INVITES.slice(0, 5);
+      const ordersContainer = document.getElementById('recentOrdersContainer');
+      if (recentInvites.length === 0) {
+        ordersContainer.innerHTML = '<div style="color:var(--text-muted); font-size:13px;">Chưa có đơn hàng nào được tạo.</div>';
+      } else {
+        ordersContainer.innerHTML = recentInvites.map(inv => `
+          <div style="background:var(--card-subtle); border:1px solid var(--border-subtle); border-radius:8px; padding:9px 12px; display:flex; align-items:center; justify-content:space-between; font-size:12px;">
+            <div>
+              <strong style="color:#fff;">${esc(inv.order_code)}</strong>
+              <span style="color:var(--text-muted); margin-left:8px;">${esc(inv.email || inv.email_masked)}</span>
+            </div>
+            <div>
+              ${renderInviteBadge(inv.status)}
+            </div>
+          </div>
+        `).join('');
+      }
     }
 
-    function renderInvites(invites) {
+    function renderInviteBadge(status) {
+      if (status === 'joined') return '<span class="status-badge badge-ok">✓ ĐÃ VÀO ĐỘI</span>';
+      if (status === 'invited') return '<span class="status-badge" style="background:rgba(59,130,246,0.2); color:#60a5fa; border:1px solid #3b82f6;">✉ ĐÃ GỬI THƯ MỜI</span>';
+      if (status === 'failed') return '<span class="status-badge badge-full">✕ THẤT BẠI</span>';
+      if (status === 'expired') return '<span class="status-badge badge-paused">HẾT HẠN</span>';
+      return `<span class="status-badge" style="background:#334155; color:#cbd5e1;">${esc(status)}</span>`;
+    }
+
+    function renderTeams() {
+      const q = (document.getElementById('teamSearchInput').value || '').toLowerCase().trim();
+      const statusFilter = document.getElementById('teamStatusFilter').value;
+
+      const filtered = _GLOBAL_TEAMS.filter(t => {
+        const name = (t.team_name || '').toLowerCase();
+        const brand = (t.external_team_id || '').toLowerCase();
+        const matchesQuery = !q || name.includes(q) || brand.includes(q);
+
+        if (!matchesQuery) return false;
+        if (statusFilter === 'active') return !t.ops_paused;
+        if (statusFilter === 'paused') return t.ops_paused;
+        if (statusFilter === 'available') return (t.free_seats || 0) > 0;
+        if (statusFilter === 'full') return (t.free_seats || 0) <= 0;
+        return true;
+      });
+
+      // Render Grid
+      const grid = document.getElementById('teamsGridContainer');
+      if (filtered.length === 0) {
+        grid.innerHTML = '<div style="grid-column: 1/-1; color:var(--text-muted); text-align:center; padding:40px;">Không tìm thấy đội nào phù hợp.</div>';
+      } else {
+        grid.innerHTML = filtered.map(t => {
+          const cap = t.capacity_override || t.capacity_detected || 0;
+          const mem = t.members_count || 0;
+          const pend = t.pending_count || 0;
+          const free = t.free_seats || 0;
+          const memPct = cap > 0 ? (mem / cap) * 100 : 0;
+          const pendPct = cap > 0 ? (pend / cap) * 100 : 0;
+
+          const isPaused = t.ops_paused;
+          const isFull = free <= 0;
+          const statusBadge = isPaused 
+            ? '<span class="status-badge badge-paused">⏸ Tạm dừng</span>'
+            : (isFull ? '<span class="status-badge badge-full">Đầy ghế</span>' : '<span class="status-badge badge-ok">● Hoạt động</span>');
+
+          return `
+            <div class="team-card ${isPaused ? 'paused' : ''}">
+              <div class="team-top">
+                <div class="team-avatar">${(t.team_name || 'T')[0].toUpperCase()}</div>
+                <div class="team-meta">
+                  <div class="team-name" title="${esc(t.team_name)}">${esc(t.team_name || 'Đội chưa đặt tên')}</div>
+                  <div class="team-brand">
+                    Brand: <code>${esc(t.external_team_id)}</code>
+                    <button class="copy-btn" style="position:static; padding:1px 5px;" onclick="copyText('${esc(t.external_team_id)}')">Copy</button>
+                  </div>
+                </div>
+                <div>${statusBadge}</div>
+              </div>
+
+              <!-- Capacity Progress -->
+              <div class="capacity-bar-wrap">
+                <div class="capacity-stats">
+                  <span>${mem} thành viên (${Math.round(memPct)}%)</span>
+                  <span style="color:#34d399;">${free} ghế trống / ${cap}</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-members" style="width:${memPct}%;"></div>
+                  <div class="bar-pending" style="width:${pendPct}%;"></div>
+                </div>
+              </div>
+
+              <div class="team-details-row">
+                <div>Đang chờ (Pending): <strong>${pend}</strong></div>
+                <div>Đồng bộ: <strong>${t.profile_synced_at ? t.profile_synced_at.slice(11, 19) : '-'}</strong></div>
+              </div>
+
+              <div class="team-actions">
+                <button class="btn btn-outline btn-sm" onclick="openTeamRoster(${t.id})">👥 Xem Roster</button>
+                <button class="btn btn-outline btn-sm" onclick="scanSingleTeam(${t.id})">🔄 Quét</button>
+                <button class="btn ${isPaused ? 'btn-success' : 'btn-outline'} btn-sm" onclick="toggleTeamPause(${t.id}, ${!isPaused})">
+                  ${isPaused ? '▶ Mở' : '⏸ Dừng'}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Render Table
+      const tbody = document.getElementById('teamsTableBody');
+      tbody.innerHTML = filtered.map(t => `
+        <tr>
+          <td>#${t.id}</td>
+          <td><strong>${esc(t.team_name || '-')}</strong></td>
+          <td><code>${esc(t.external_team_id)}</code></td>
+          <td>${t.capacity_detected ?? '-'}</td>
+          <td>${t.members_count ?? 0}</td>
+          <td>${t.pending_count ?? 0}</td>
+          <td style="color:#34d399; font-weight:700;">${t.free_seats ?? 0}</td>
+          <td>${t.ops_paused ? '<span class="status-badge badge-paused">Tạm dừng</span>' : '<span class="status-badge badge-ok">Hoạt động</span>'}</td>
+          <td>${t.profile_synced_at ? t.profile_synced_at.slice(11, 19) : '-'}</td>
+          <td>
+            <button class="btn btn-outline btn-sm" onclick="openTeamRoster(${t.id})">Xem</button>
+            <button class="btn btn-outline btn-sm" onclick="scanSingleTeam(${t.id})">Quét</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function toggleTeamsView() {
+      _IS_GRID_VIEW = !_IS_GRID_VIEW;
+      document.getElementById('teamsGridContainer').style.display = _IS_GRID_VIEW ? 'grid' : 'none';
+      document.getElementById('teamsTableContainer').style.display = _IS_GRID_VIEW ? 'none' : 'block';
+      document.getElementById('btnToggleView').textContent = _IS_GRID_VIEW ? '📋 Chuyển sang dạng Bảng' : '🔲 Chuyển sang dạng Lưới';
+    }
+
+    function filterTeams() {
+      renderTeams();
+    }
+
+    function renderInvites() {
+      const q = (document.getElementById('orderSearchInput').value || '').toLowerCase().trim();
+      const statusFilter = document.getElementById('orderStatusFilter').value;
+
+      const filtered = _GLOBAL_INVITES.filter(inv => {
+        const code = (inv.order_code || '').toLowerCase();
+        const em = (inv.email || inv.email_masked || '').toLowerCase();
+        const matchesQuery = !q || code.includes(q) || em.includes(q);
+
+        if (!matchesQuery) return false;
+        if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
+        return true;
+      });
+
       const tbody = document.getElementById('invitesTableBody');
-      if (!invites.length) {
-        tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; color:var(--muted); padding:20px;">Chưa có đơn hàng / lời mời nào trong hệ thống.</td></tr>';
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; color:var(--text-muted); padding:30px;">Không tìm thấy đơn hàng nào.</td></tr>';
         return;
       }
-      tbody.innerHTML = invites.map(inv => {
-        const joinText = inv.joined_at
-          ? `<span style="color:#34d399; font-weight:600; font-size:12px;">🕒 ${new Date(inv.joined_at).toLocaleString('vi-VN')}</span>`
-          : (inv.status === 'joined'
-              ? '<span style="color:#34d399; font-weight:600; font-size:12px;">🕒 Đã vào</span>'
-              : '<span style="color:var(--muted);">-</span>');
+
+      tbody.innerHTML = filtered.map(inv => {
+        const teamName = inv.team_id ? `Team #${inv.team_id}` : 'Tự động';
         return `
           <tr>
-            <td style="color:var(--muted);">#${inv.id}</td>
-            <td style="font-weight:700; font-family:monospace;">${esc(inv.order_code)}</td>
-            <td style="font-family:monospace; color:#38bdf8;">${esc(inv.email || inv.email_masked)}</td>
-            <td><span class="badge badge-gray">${esc(inv.pool)}</span> ${inv.team_id ? ('· Team #' + inv.team_id) : ''}</td>
-            <td>${statusBadge(inv.status)}</td>
-            <td><span class="badge ${inv.hold_state === 'held' ? 'badge-amber' : 'badge-gray'}">${esc(inv.hold_state || '-')} (${esc(inv.hold_reason || '-')})</span></td>
-            <td>${joinText}</td>
-            <td>${inv.worker_attempts || 0} / 3</td>
-            <td style="color:#fca5a5; font-size:12px; font-family:monospace;">${esc(inv.failure_reason || inv.last_error || '-')}</td>
+            <td>#${inv.id}</td>
+            <td><strong>${esc(inv.order_code)}</strong></td>
+            <td><code style="color:#cbd5e1;">${esc(inv.email || inv.email_masked)}</code></td>
+            <td><span style="font-size:12px; color:#38bdf8;">${esc(teamName)}</span></td>
+            <td>${renderInviteBadge(inv.status)}</td>
+            <td><span style="font-size:11px; padding:2px 6px; border-radius:4px; background:#1e293b; color:#94a3b8;">${esc(inv.hold_state || '-')}</span></td>
+            <td>${inv.joined_at ? inv.joined_at.slice(0, 19).replace('T', ' ') : '-'}</td>
+            <td>${inv.attempt || 1}/3</td>
+            <td style="font-size:11px; color:#ef4444; max-width:180px; overflow:hidden; text-overflow:ellipsis;">${esc(inv.failure_reason || inv.last_error || '-')}</td>
             <td>
-              ${inv.status !== 'joined' && inv.status !== 'cancelled' ? `
-                <button class="btn btn-outline btn-sm" onclick="resolveInvite('${esc(inv.order_code)}', 'joined')">✔ Xác nhận Đã vào</button>
-              ` : '-'}
+              <div style="display:flex; gap:6px;">
+                ${inv.status !== 'joined' ? `<button class="btn btn-outline btn-sm" title="Xác nhận khách đã vào thành công" onclick="resolveInvite('${esc(inv.order_code)}', 'joined')">✓ Đã Vào</button>` : ''}
+                ${inv.status === 'failed' || inv.status === 'expired' ? `<button class="btn btn-outline btn-sm" title="Gửi lại thư mời" onclick="reinviteOrder('${esc(inv.order_code)}')">🔄 Mời lại</button>` : ''}
+              </div>
             </td>
           </tr>
         `;
       }).join('');
     }
 
-    function switchTeamTab(teamId, tab) {
-      activeTabByTeam[teamId] = tab;
-      loadDashboard(false);
+    function filterOrders() {
+      renderInvites();
     }
 
-    function filterTeamRoster(teamId, val) {
-      searchByTeam[teamId] = val;
-      loadDashboard(false);
+    // Modal Roster
+    function openTeamRoster(teamId) {
+      const team = _GLOBAL_TEAMS.find(t => t.id === teamId);
+      if (!team) return;
+      _CURRENT_MODAL_TEAM = team;
+
+      document.getElementById('modalTeamName').textContent = `👥 ${team.team_name || 'Đội Canva'}`;
+      document.getElementById('modalTeamSub').textContent = `Mã Brand ID: ${team.external_team_id} · Dung lượng: ${team.members_count || 0}/${team.capacity_detected || 0} ghế`;
+
+      const roster = team.roster || { members: [], pending: [] };
+      document.getElementById('modalMembersCount').textContent = roster.members.length;
+      document.getElementById('modalPendingCount').textContent = roster.pending.length;
+
+      renderModalRoster(roster);
+      document.getElementById('rosterModal').classList.add('show');
     }
 
-    async function scanAllFromCanva() {
-      const btn = document.getElementById('btnScanAll');
-      btn.disabled = true;
-      btn.textContent = '⏳ Đang quét trực tiếp từ Canva...';
-      try {
-        await fetch('/admin/teams/scan-all', { method: 'POST' });
-        await loadDashboard(false);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '⚡ Quét đồng bộ trực tiếp từ Canva';
+    function closeRosterModal() {
+      document.getElementById('rosterModal').classList.remove('show');
+    }
+
+    function switchModalTab(tab) {
+      if (tab === 'members') {
+        document.getElementById('modalTabMembersBtn').classList.add('active');
+        document.getElementById('modalTabPendingBtn').classList.remove('active');
+        document.getElementById('modalMembersContainer').style.display = 'block';
+        document.getElementById('modalPendingContainer').style.display = 'none';
+      } else {
+        document.getElementById('modalTabMembersBtn').classList.remove('active');
+        document.getElementById('modalTabPendingBtn').classList.add('active');
+        document.getElementById('modalMembersContainer').style.display = 'none';
+        document.getElementById('modalPendingContainer').style.display = 'block';
       }
     }
 
-    async function toggleOpsPause(teamId, pause) {
-      await fetch(`/admin/teams/${teamId}/ops-pause`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ops_paused: pause, reason: 'Thao tác từ Admin Dashboard' }),
+    function renderModalRoster(roster) {
+      const q = (document.getElementById('modalSearchInput').value || '').toLowerCase().trim();
+
+      const members = (roster.members || []).filter(m => {
+        const em = (m.email || '').toLowerCase();
+        const name = (m.display_name || '').toLowerCase();
+        return !q || em.includes(q) || name.includes(q);
       });
-      await loadDashboard(false);
+
+      const mBody = document.getElementById('modalMembersTableBody');
+      if (members.length === 0) {
+        mBody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:20px;">Không có thành viên nào.</td></tr>';
+      } else {
+        mBody.innerHTML = members.map((m, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${esc(m.display_name || '-')}</strong></td>
+            <td><code>${esc(m.email || '-')}</code></td>
+            <td><span class="status-badge" style="background:#1e293b; color:#38bdf8;">${esc(m.role || 'MEMBER')}</span></td>
+            <td><code style="font-size:11px; color:#94a3b8;">${esc(m.user_id || '-')}</code></td>
+            <td>${m.joined_at ? m.joined_at.slice(0, 19).replace('T', ' ') : '-'}</td>
+            <td>${esc(m.order_code || '-')}</td>
+          </tr>
+        `).join('');
+      }
+
+      const pending = roster.pending || [];
+      const pBody = document.getElementById('modalPendingTableBody');
+      if (pending.length === 0) {
+        pBody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:20px;">Không có lời mời nào đang chờ.</td></tr>';
+      } else {
+        pBody.innerHTML = pending.map(p => `
+          <tr>
+            <td><code>${esc(p.email)}</code></td>
+            <td><span class="status-badge badge-paused">${esc(p.role || 'MEMBER')}</span></td>
+            <td>
+              <button class="btn btn-danger btn-sm" onclick="revokePendingInvite('${esc(p.email)}')">Thu hồi</button>
+            </td>
+          </tr>
+        `).join('');
+      }
     }
 
-    async function revokeCanvaPending(teamId, email) {
-      if (!confirm(`Bạn có chắc muốn thu hồi lời mời đang chờ của "${email}" trực tiếp trên Canva không?`)) return;
-      await fetch(`/admin/teams/${teamId}/pending/delete`, {
+    function filterModalRoster() {
+      if (_CURRENT_MODAL_TEAM && _CURRENT_MODAL_TEAM.roster) {
+        renderModalRoster(_CURRENT_MODAL_TEAM.roster);
+      }
+    }
+
+    async function revokePendingInvite(email) {
+      if (!_CURRENT_MODAL_TEAM) return;
+      if (!confirm(`Bạn có chắc muốn thu hồi lời mời của ${email} trên Canva?`)) return;
+
+      const res = await fetch(`/admin/teams/${_CURRENT_MODAL_TEAM.id}/pending/delete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       });
-      await scanAllFromCanva();
+      if (res.ok) {
+        await scanSingleTeam(_CURRENT_MODAL_TEAM.id);
+        openTeamRoster(_CURRENT_MODAL_TEAM.id);
+      } else {
+        alert('Không thể thu hồi lời mời.');
+      }
     }
 
-    async function resolveInvite(orderCode, resolution) {
-      await fetch(`/admin/invites/${encodeURIComponent(orderCode)}/resolve`, {
+    async function toggleTeamPause(teamId, opsPaused) {
+      await fetch(`/admin/teams/${teamId}/ops-pause`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resolution, note: 'Admin xác nhận trên Dashboard' }),
+        body: JSON.stringify({ ops_paused: opsPaused, reason: 'Admin click toggle' }),
       });
       await loadDashboard(false);
     }
 
+    async function scanSingleTeam(teamId) {
+      const btn = event?.target;
+      if (btn) btn.textContent = '⏳...';
+      try {
+        const res = await fetch(`/admin/teams/${teamId}/scan`, { method: 'POST' });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          await loadDashboard(false);
+          if (_CURRENT_MODAL_TEAM && _CURRENT_MODAL_TEAM.id === teamId) {
+            openTeamRoster(teamId);
+          }
+        }
+      } finally {
+        if (btn) btn.textContent = '🔄 Quét';
+      }
+    }
+
+    async function scanAllFromCanva() {
+      const btn = document.getElementById('btnScanAll');
+      btn.textContent = '⏳ Đang quét đồng bộ từ Canva...';
+      btn.disabled = true;
+      try {
+        await fetch('/admin/teams/scan-all', { method: 'POST' });
+        await loadDashboard(false);
+      } finally {
+        btn.textContent = '⚡ Quét Tất Cả Từ Canva';
+        btn.disabled = false;
+      }
+    }
+
+    async function resolveInvite(orderCode, resolution) {
+      if (!confirm(`Xác nhận trạng thái đơn ${orderCode} thành "${resolution}"?`)) return;
+      await fetch(`/admin/invites/${encodeURIComponent(orderCode)}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolution, note: 'Admin xác nhận thủ công' }),
+      });
+      await loadDashboard(false);
+    }
+
+    async function reinviteOrder(orderCode) {
+      const res = await fetch(`/admin/invites/${encodeURIComponent(orderCode)}/reinvite`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        alert(`Đã gửi lại lời mời cho đơn ${orderCode}!`);
+        await loadDashboard(false);
+      } else {
+        alert(`Lỗi gửi lại: ${data.detail || JSON.stringify(data)}`);
+      }
+    }
+
+    // Modal Test Invite
+    function openTestInviteModal() {
+      document.getElementById('inviteModal').classList.add('show');
+    }
+    function closeTestInviteModal() {
+      document.getElementById('inviteModal').classList.remove('show');
+    }
+
+    document.getElementById('modalInviteForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alertBox = document.getElementById('modalInviteAlert');
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = '⏳ Đang tiếp nhận đơn và gửi lời mời lên Canva...';
+      const fd = new FormData(e.target);
+      const res = await fetch('/admin/test-invite', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        alertBox.className = 'alert show alert-err';
+        alertBox.textContent = '❌ Lỗi: ' + (data.detail || JSON.stringify(data));
+        return;
+      }
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = `✅ Thành công! Đã gửi lời mời cho đơn ${fd.get('order_code')}.`;
+      await loadDashboard(false);
+      setTimeout(() => closeTestInviteModal(), 1500);
+    });
+
+    // Form 1: Quick Cookie Import
     document.getElementById('quickForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const alertBox = document.getElementById('quickAlert');
       alertBox.className = 'alert show alert-ok';
-      alertBox.textContent = '⏳ Đang nạp Cookie và quét thông tin Team từ Canva...';
+      alertBox.textContent = '⏳ Đang phân tích Cookie và quét thông tin Team từ Canva...';
       const fd = new FormData(e.target);
       const res = await fetch('/admin/sessions/import-form', { method: 'POST', body: fd });
       const data = await res.json();
@@ -1130,43 +2042,86 @@ _ADMIN_HTML = """<!DOCTYPE html>
       }
       const sc = data.team_scan || {};
       alertBox.className = 'alert show alert-ok';
-      alertBox.innerHTML = `✅ <strong>Nạp thành công!</strong> Đội: <strong>${esc(sc.team_name || data.external_team_id)}</strong> · Tổng ghế: <strong>${sc.capacity_detected ?? '-'}</strong> · Thành viên hiện tại: <strong>${sc.members_count ?? '-'}</strong> · Đang chờ: <strong>${sc.pending_count ?? '-'}</strong> · Còn trống: <strong>${sc.free_seats ?? '-'} ghế</strong>`;
+      alertBox.innerHTML = `✅ <strong>Nạp thành công!</strong> Đội: <strong>${esc(sc.team_name || data.external_team_id)}</strong> · Tổng ghế: <strong>${sc.capacity_detected ?? '-'}</strong> · Thành viên hiện tại: <strong>${sc.members_count ?? '-'}</strong> · Còn trống: <strong>${sc.free_seats ?? '-'} ghế</strong>`;
       await loadDashboard(false);
     });
 
-    document.getElementById('testInviteForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const alertBox = document.getElementById('inviteAlert');
-      alertBox.className = 'alert show alert-ok';
-      alertBox.textContent = '⏳ Đang tiếp nhận đơn và gửi lời mời lên Canva...';
-      const fd = new FormData(e.target);
-      const res = await fetch('/admin/test-invite', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        alertBox.className = 'alert show alert-err';
-        alertBox.textContent = '❌ Không thể tạo đơn: ' + (data.detail || JSON.stringify(data));
-        return;
-      }
-      const tick = (data.worker_tick && data.worker_tick[0]) || {};
-      if (tick.outcome === 'invited') {
-        alertBox.className = 'alert show alert-ok';
-        alertBox.textContent = `✅ Đã gửi lời mời thành công cho đơn ${tick.order_code}!`;
-      } else {
-        alertBox.className = 'alert show alert-err';
-        alertBox.textContent = `⚠️ Đơn ${tick.order_code || ''} đã vào hàng đợi nhưng bước gọi Canva trả về: ${tick.outcome || 'queued'} (Kiểm tra cột Chi Tiết / Lỗi bên dưới).`;
-      }
-      await loadDashboard(false);
-    });
+    function copyText(txt) {
+      navigator.clipboard.writeText(txt);
+      alert('Đã copy: ' + txt);
+    }
 
+    function copyApiKey() {
+      const key = document.getElementById('apiKeyDisplay').textContent.trim();
+      navigator.clipboard.writeText(key);
+      alert('Đã copy API Secret Key!');
+    }
+
+    function copySnippet(btn) {
+      const code = btn.parentElement.textContent.replace('Copy', '').trim();
+      navigator.clipboard.writeText(code);
+      btn.textContent = 'Đã copy!';
+      setTimeout(() => btn.textContent = 'Copy', 1500);
+    }
+
+    // Auto-load on page start
     loadDashboard(false);
   </script>
 </body>
 </html>
 """
 
-
 def create_admin_app() -> FastAPI:
     admin = FastAPI(title="vhps-canva-admin-ui")
+
+    @admin.get("/admin/config-summary")
+    async def get_config_summary() -> dict:
+        secret = os.environ.get("CANVA_API_SECRET", "6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72")
+        return {
+            "api_url": "http://127.0.0.1:8080/v1",
+            "api_key": secret,
+            "docs_url": "http://127.0.0.1:8080/docs",
+            "db_path": os.environ.get("CANVA_DB_PATH", "./data/canva.db"),
+            "itoken_url": os.environ.get("CANVA_I_TOKEN_URL", "http://127.0.0.1:8787/mint-i"),
+        }
+
+    @admin.post("/admin/teams/{team_id}/scan")
+    async def admin_scan_single_team(
+        team_id: int,
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        if not t or not t["external_team_id"]:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        roster = _scan_and_cache_team(conn, t)
+        t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        return {
+            "status": "ok",
+            "team_id": team_id,
+            "external_team_id": t_after["external_team_id"],
+            "team_name": t_after["team_name"],
+            "capacity_detected": t_after["capacity_detected"],
+            "members_count": len(roster["members"]),
+            "pending_count": len(roster["pending"]),
+            "free_seats": team_free_seats(conn, t_after),
+            "roster": roster,
+        }
+
+    @admin.post("/admin/invites/{order_code}/reinvite")
+    async def admin_reinvite_order(
+        order_code: str,
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        from app.service import invites as invites_svc
+        from worker.runner import run_worker_tick
+        inv = conn.execute("SELECT * FROM invites WHERE order_code = ? ORDER BY attempt DESC LIMIT 1", (order_code,)).fetchone()
+        if not inv:
+            raise HTTPException(status_code=404, detail="order_not_found")
+        new_attempt = (inv["attempt"] or 1) + 1
+        res = invites_svc.reinvite(conn, order_code=order_code, email=inv["email"], attempt=new_attempt)
+        worker_summary = run_worker_tick(conn)
+        return {"status": "ok", "reinvite": res, "worker_tick": worker_summary["processed"]}
+
 
     @admin.get("/", response_class=HTMLResponse)
     @admin.get("/admin", response_class=HTMLResponse)

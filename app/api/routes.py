@@ -98,6 +98,41 @@ async def get_stock(
     )
 
 
+@router.get("/teams")
+async def get_teams(
+    pool: str | None = Query(default=None),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    query = """
+        SELECT id, account_id, external_team_id, team_name, pool,
+               capacity_detected, capacity_override, members_count, pending_count,
+               sheet_enabled, ops_paused, health, profile_synced_at
+          FROM teams
+         WHERE sheet_enabled = 1 AND ops_paused = 0 AND health = 'ok'
+    """
+    params = []
+    if pool:
+        query += " AND pool = ?"
+        params.append(pool)
+    query += " ORDER BY id ASC"
+
+    rows = conn.execute(query, params).fetchall()
+    teams = []
+    for r in rows:
+        teams.append({
+            "id": r["id"],
+            "external_team_id": r["external_team_id"],
+            "team_name": r["team_name"],
+            "pool": r["pool"],
+            "capacity": r["capacity_override"] or r["capacity_detected"],
+            "members_count": r["members_count"] or 0,
+            "pending_count": r["pending_count"] or 0,
+            "free_seats": stock.team_free_seats(conn, r),
+            "profile_synced_at": r["profile_synced_at"],
+        })
+    return {"teams": teams}
+
+
 @router.post("/invites", response_model=InviteCreateResponse)
 async def create_invite(
     req: InviteCreateRequest,

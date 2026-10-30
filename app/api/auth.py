@@ -1,12 +1,14 @@
-"""HMAC auth dependency for the Bot -> Service internal API.
+"""HMAC and API-Key auth dependency for the Canva Service API.
 
-Nonce replay protection here is in-process only: a dict of
-nonce -> expiry, guarded by a lock, evicted lazily on each check. This
-is fine for a single worker process; production must move this to a
-shared store (e.g. Redis) once the service runs with >1 process/instance,
-or replay protection only holds per-process.
+Supports two authentication schemes:
+  1. API Key / Bearer Token (`X-API-Key: <key>` or `Authorization: Bearer <key>`)
+     - Ideal for external integrations (bots, webhooks, shops, external scripts).
+     - Token is compared in constant time against `CANVA_API_SECRET`.
+  2. HMAC request signing (`X-Timestamp`, `X-Nonce`, `X-Signature`)
+     - Bot-to-service internal protocol with replay protection.
 """
 
+import hmac
 import os
 import threading
 import time
@@ -45,13 +47,28 @@ def _check_and_remember_nonce(nonce: str, now: float) -> bool:
 
 
 async def require_hmac_auth(request: Request) -> None:
-    """FastAPI dependency enforcing Bot->Service HMAC auth.
+    """FastAPI dependency enforcing API Key or HMAC auth.
 
-    Reads X-Timestamp/X-Nonce/X-Signature, rebuilds the raw target from
-    request.url, reads the raw body bytes once (Starlette caches them so
-    the route's own body parsing reuses the same bytes), and delegates to
-    hmac_auth.verify(). Any failure -> generic 401 (no detail leak).
+    1. Checks for API Key in `X-API-Key` or `Authorization: Bearer ...`.
+    2. Falls back to HMAC signature verification (`X-Timestamp`, `X-Nonce`, `X-Signature`).
     """
+    secret = _get_secret()
+
+    # --- 1. Check API Key / Bearer auth (for external consumers) ---
+    api_key_header = request.headers.get("X-API-Key")
+    auth_header = request.headers.get("Authorization")
+    token = None
+    if api_key_header:
+        token = api_key_header.strip()
+    elif auth_header and auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+
+    if token is not None:
+        if hmac.compare_digest(token, secret):
+            return
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+    # --- 2. Fall back to HMAC signature auth ---
     try:
         ts_header = request.headers.get("X-Timestamp")
         nonce = request.headers.get("X-Nonce")
@@ -66,7 +83,7 @@ async def require_hmac_auth(request: Request) -> None:
 
         body = await request.body()
 
-        verify(_get_secret(), ts, nonce, request.method, raw_target, body, signature)
+        verify(secret, ts, nonce, request.method, raw_target, body, signature)
 
         if not _check_and_remember_nonce(nonce, time.time()):
             raise AuthError("nonce replayed")

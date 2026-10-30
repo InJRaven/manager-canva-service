@@ -275,3 +275,32 @@ def test_events_pull_and_ack_seq_header(client):
     assert resp2.status_code == 200
     assert resp2.json()["events"] == []
 
+
+
+def test_external_api_key_and_bearer_auth(client):
+    # 1. Unauthenticated request -> 401
+    resp = client.get("/v1/stock?pool=canva_default")
+    assert resp.status_code == 401
+
+    # 2. Authenticated via X-API-Key
+    resp_key = client.get(
+        "/v1/stock?pool=canva_default",
+        headers={"X-API-Key": SECRET},
+    )
+    assert resp_key.status_code == 200
+    assert resp_key.json()["available"] == 0
+
+    # 3. Authenticated via Authorization: Bearer
+    resp_bearer = client.get(
+        "/v1/stock?pool=canva_default",
+        headers={"Authorization": f"Bearer {SECRET}"},
+    )
+    assert resp_bearer.status_code == 200
+    assert resp_bearer.json()["available"] == 0
+
+    # 4. Invalid API Key -> 401
+    resp_bad = client.get(
+        "/v1/stock?pool=canva_default",
+        headers={"X-API-Key": "wrong-secret"},
+    )
+    assert resp_bad.status_code == 401
