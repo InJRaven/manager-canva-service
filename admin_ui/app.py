@@ -294,7 +294,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>VHPS Canva Multi-Team — Quản Trị Hệ Thống Pro Max</title>
+  <title>VHPS Canva Multi-Team — Hệ Thống Quản Trị Dịch Vụ Canva Pro</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -306,335 +306,405 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
   <style>
     :root {
-      --bg-space: #070b14;
-      --bg-gradient: radial-gradient(circle at 15% 15%, rgba(99, 102, 241, 0.12) 0%, transparent 40%),
-                     radial-gradient(circle at 85% 10%, rgba(56, 189, 248, 0.10) 0%, transparent 40%),
-                     radial-gradient(circle at 50% 90%, rgba(16, 185, 129, 0.08) 0%, transparent 50%),
-                     #070b14;
+      --bg-base: #090d16;
+      --bg-surface: #111827;
+      --bg-surface-elevated: #1e293b;
+      --bg-surface-subtle: #0f172a;
       
       --color-primary: #6366f1;
       --color-primary-hover: #4f46e5;
-      --color-secondary: #818cf8;
-      --color-accent: #10b981;
-      --color-accent-hover: #059669;
-      --color-destructive: #ef4444;
-      --color-destructive-hover: #dc2626;
-      --color-warning: #f59e0b;
+      --color-primary-light: rgba(99, 102, 241, 0.15);
       
-      --color-card: rgba(17, 24, 39, 0.75);
-      --color-card-subtle: rgba(15, 23, 42, 0.55);
+      --color-success: #10b981;
+      --color-success-hover: #059669;
+      --color-success-light: rgba(16, 185, 129, 0.15);
+      
+      --color-warning: #f59e0b;
+      --color-warning-light: rgba(245, 158, 11, 0.15);
+      
+      --color-danger: #ef4444;
+      --color-danger-hover: #dc2626;
+      --color-danger-light: rgba(239, 68, 68, 0.15);
+      
       --color-border: rgba(255, 255, 255, 0.08);
       --color-border-bright: rgba(255, 255, 255, 0.16);
-      --color-border-active: rgba(99, 102, 241, 0.5);
+      --color-border-active: rgba(99, 102, 241, 0.4);
       
       --text-main: #f8fafc;
       --text-muted: #94a3b8;
       --text-dim: #64748b;
       
-      --space-xs: 4px;
-      --space-sm: 8px;
-      --space-md: 12px;
-      --space-lg: 16px;
-      --space-xl: 24px;
-      --space-2xl: 32px;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
       
-      --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.4);
-      --shadow-md: 0 12px 28px -8px rgba(0, 0, 0, 0.6), 0 0 16px rgba(99, 102, 241, 0.06);
-      --shadow-lg: 0 20px 40px -10px rgba(0, 0, 0, 0.75), 0 0 24px rgba(99, 102, 241, 0.15);
-      --shadow-modal: 0 32px 64px -12px rgba(0, 0, 0, 0.85), 0 0 40px rgba(99, 102, 241, 0.2);
+      --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.3);
+      --shadow-md: 0 10px 24px -6px rgba(0, 0, 0, 0.5);
+      --shadow-lg: 0 20px 40px -10px rgba(0, 0, 0, 0.7);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     
     body {
       font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: var(--bg-space);
-      background-image: var(--bg-gradient);
+      background: var(--bg-base);
+      background-image: 
+        radial-gradient(circle at 10% 10%, rgba(99, 102, 241, 0.08) 0%, transparent 45%),
+        radial-gradient(circle at 90% 15%, rgba(56, 189, 248, 0.07) 0%, transparent 40%),
+        radial-gradient(circle at 50% 95%, rgba(16, 185, 129, 0.06) 0%, transparent 50%);
       background-attachment: fixed;
       color: var(--text-main);
       min-height: 100vh;
-      display: flex;
       font-size: 14px;
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
 
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-        scroll-behavior: auto !important;
-      }
-    }
-
-    a { color: var(--color-secondary); text-decoration: none; cursor: pointer; }
+    a { color: #818cf8; text-decoration: none; cursor: pointer; }
     a:hover { text-decoration: underline; }
     
     code, pre {
       font-family: 'JetBrains Mono', Consolas, monospace;
     }
 
-    /* Scrollbar */
-    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    /* Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.2); }
     ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.25); }
 
-    /* Accessibility focus ring */
+    /* Accessible focus rings */
     :focus-visible {
       outline: 2px solid var(--color-primary);
       outline-offset: 2px;
     }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .spinner {
+      animation: spin 0.8s linear infinite;
+    }
   </style>
 </head>
 <body>
-  <div id="root" style="width: 100%; display: flex; min-height: 100vh;"></div>
+  <div id="root"></div>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo, useCallback, useRef } = React;
 
-    // --- Lucide/Heroicon Style SVG Icons ---
+    // --- Lucide/Heroicon Style Clean SVG Icons ---
     const Icon = ({ name, size = 18, color = "currentColor", className = "" }) => {
-      const icons = {
-        dashboard: <path d="M3 3h7v9H3V3zm11 0h7v5h-7V3zm0 9h7v9h-7v-9zM3 16h7v5H3v-5z" />,
-        teams: <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm14 10v-2a4 4 0 0 0-3-3.87m-4-12a4 4 0 0 1 0 7.75" />,
-        import: <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5l5 5l5-5m-5 5V3" />,
-        invites: <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z M22 6l-10 7L2 6" />,
-        telegram: <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />,
-        api: <path d="M16 18l6-6-6-6M8 6l-6 6 6 6" />,
-        refresh: <path d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />,
+      const paths = {
+        home: <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10" />,
+        teams: <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm14 10v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75" />,
+        telegram: <path d="M22 2L11 13 M22 2l-7 20-4-9-9-4 20-7z" />,
+        api: <path d="M16 18l6-6-6-6 M8 6l-6 6 6 6" />,
         check: <path d="M20 6L9 17l-5-5" />,
-        alert: <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01" />,
-        x: <path d="M18 6L6 18M6 6l12 12" />,
-        search: <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" />,
-        users: <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" />,
-        userMinus: <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 11h-6" />,
-        pause: <rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" />,
-        play: <polygon points="5 3 19 12 5 21 5 3" />,
-        copy: <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />,
-        external: <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />,
-        eye: <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />,
-        eyeOff: <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" />,
+        alert: <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01" />,
+        refresh: <path d="M23 4v6h-6 M1 20v-6h6 M3.51 9a9 9 0 0 1 14.85-3.36L23 10 M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />,
+        send: <path d="M22 2L11 13 M22 2l-7 20-4-9-9-4 20-7z" />,
+        plus: <path d="M12 5v14 M5 12h14" />,
+        search: <><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></>,
+        copy: <><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
+        external: <><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></>,
+        user: <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" />,
+        userMinus: <><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" /><line x1="23" y1="11" x2="17" y2="11" /></>,
         shield: <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />,
-        database: <ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+        info: <><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></>,
+        x: <path d="M18 6L6 18 M6 6l12 12" />,
+        chevronDown: <polyline points="6 9 12 15 18 9" />,
+        chevronUp: <polyline points="18 15 12 9 6 15" />,
+        eye: <><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>,
+        eyeOff: <><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94 M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19 M1 1l22 22" /></>
       };
 
       return (
-        <svg 
-          width={size} 
-          height={size} 
-          viewBox="0 0 24 24" 
-          fill="none" 
-          stroke={color} 
-          strokeWidth="2" 
-          strokeLinecap="round" 
-          strokeLinejoin="round" 
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke={color}
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
           className={className}
           style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
         >
-          {icons[name] || <circle cx="12" cy="12" r="10" />}
+          {paths[name] || <circle cx="12" cy="12" r="10" />}
         </svg>
       );
     };
 
-    // --- Toast Notifications ---
-    const Toast = ({ toasts, onDismiss }) => (
-      <div style={{
-        position: 'fixed',
-        bottom: 24,
-        right: 24,
-        zIndex: 9999,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-        maxWidth: 420
-      }}>
-        {toasts.map(t => {
-          const bg = t.type === 'error' ? 'rgba(239, 68, 68, 0.95)' : 
-                     t.type === 'success' ? 'rgba(16, 185, 129, 0.95)' : 
-                     'rgba(99, 102, 241, 0.95)';
-          const icon = t.type === 'error' ? 'alert' : t.type === 'success' ? 'check' : 'shield';
-          return (
-            <div 
-              key={t.id} 
-              style={{
-                background: bg,
-                color: '#fff',
-                padding: '12px 16px',
-                borderRadius: 10,
-                boxShadow: 'var(--shadow-lg)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                fontSize: 13,
-                fontWeight: 500,
-                backdropFilter: 'blur(8px)',
-                cursor: 'pointer',
-                transition: 'transform 0.2s ease'
-              }}
-              onClick={() => onDismiss(t.id)}
-            >
-              <Icon name={icon} size={18} color="#fff" />
-              <div style={{ flex: 1 }}>{t.message}</div>
-              <button 
-                onClick={(e) => { e.stopPropagation(); onDismiss(t.id); }}
-                style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', opacity: 0.8 }}
-                aria-label="Đóng"
-              >
-                <Icon name="x" size={14} color="#fff" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    );
+    // Helper: Tạo mã đơn hàng ngẫu nhiên thân thiện
+    const generateOrderCode = () => {
+      const now = new Date();
+      const rand = Math.floor(1000 + Math.random() * 9000);
+      return `DH_${now.getFullYear()}${String(now.getMonth()+1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${rand}`;
+    };
 
-    // --- Main Dashboard App Component ---
-    function AdminDashboardApp() {
-      const [activeTab, setActiveTab] = useState('dashboard');
+    // --- Main App Component ---
+    function CanvaAdminApp() {
+      // Navigation Tab: 'ops' (Tác vụ & Đơn hàng) | 'teams' (Quản lý các Team) | 'telegram' (Bot Telegram) | 'api' (Kết nối API)
+      const [currentTab, setCurrentTab] = useState('ops');
       const [loading, setLoading] = useState(false);
       const [toasts, setToasts] = useState([]);
-      
-      // Data States
+
+      // System Data
       const [teams, setTeams] = useState([]);
       const [invites, setInvites] = useState([]);
       const [configSummary, setConfigSummary] = useState(null);
-      
-      // Filter & UI States
-      const [teamSearch, setTeamSearch] = useState('');
-      const [teamStatusFilter, setTeamStatusFilter] = useState('ALL');
-      const [teamViewMode, setTeamViewMode] = useState('grid');
-      const [orderSearch, setOrderSearch] = useState('');
-      const [orderStatusFilter, setOrderStatusFilter] = useState('ALL');
-      
-      // Modal Roster State
+
+      // Form 1: Nạp Cookie State
+      const [cookieInput, setCookieInput] = useState('');
+      const [brandIdInput, setBrandIdInput] = useState('');
+      const [cookieLoading, setCookieLoading] = useState(false);
+      const [cookieResult, setCookieResult] = useState(null);
+      const [showF12Guide, setShowF12Guide] = useState(false);
+
+      // Form 2: Gửi Lời Mời State
+      const [orderCode, setOrderCode] = useState(generateOrderCode());
+      const [customerEmail, setCustomerEmail] = useState('');
+      const [inviteLoading, setInviteLoading] = useState(false);
+      const [inviteResult, setInviteResult] = useState(null);
+
+      // Filter Invites Table
+      const [inviteSearch, setInviteSearch] = useState('');
+      const [statusFilter, setStatusFilter] = useState('ALL');
+
+      // Modal Roster
       const [rosterModal, setRosterModal] = useState({ open: false, team: null, members: [], loading: false, search: '' });
 
-      // Telegram State
-      const [botConfig, setBotConfig] = useState({ token: '', admin_ids: '', auto_start: true });
-      const [botStatus, setBotStatus] = useState({ running: false, username: '', total_admins: 0, updates_processed: 0 });
-      const [botLogs, setBotLogs] = useState([]);
-      const [showBotToken, setShowBotToken] = useState(false);
+      // Telegram Bot State
+      const [teleConfig, setTeleConfig] = useState({ bot_token: '', admin_ids: '', auto_start: true });
+      const [teleStatus, setTeleStatus] = useState({ running: false, username: '', updates_processed: 0 });
+      const [teleLogs, setTeleLogs] = useState([]);
+      const [showToken, setShowToken] = useState(false);
 
-      // Toast Handler
-      const addToast = useCallback((message, type = 'info') => {
+      // Toast Notifications
+      const addToast = useCallback((msg, type = 'info') => {
         const id = Date.now() + Math.random();
-        setToasts(prev => [...prev, { id, message, type }]);
-        setTimeout(() => {
-          setToasts(prev => prev.filter(t => t.id !== id));
-        }, 4500);
-      }, []);
-
-      const removeToast = useCallback((id) => {
-        setToasts(prev => prev.filter(t => t.id !== id));
+        setToasts(prev => [...prev, { id, msg, type }]);
+        setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 4500);
       }, []);
 
       // Fetch Data
-      const loadAllData = useCallback(async (isSilent = false) => {
-        if (!isSilent) setLoading(true);
+      const loadData = useCallback(async (silent = false) => {
+        if (!silent) setLoading(true);
         try {
-          const [teamsRes, invitesRes, cfgRes] = await Promise.all([
+          const [tRes, iRes, cRes] = await Promise.all([
             fetch('/admin/teams').then(r => r.json()),
             fetch('/admin/invites').then(r => r.json()),
             fetch('/admin/config-summary').then(r => r.json()).catch(() => null)
           ]);
-
-          if (teamsRes && teamsRes.teams) setTeams(teamsRes.teams);
-          if (invitesRes && invitesRes.invites) setInvites(invitesRes.invites);
-          if (cfgRes) setConfigSummary(cfgRes);
+          if (tRes && tRes.teams) setTeams(tRes.teams);
+          if (iRes && iRes.invites) setInvites(iRes.invites);
+          if (cRes) setConfigSummary(cRes);
         } catch (err) {
-          if (!isSilent) addToast('Lỗi tải dữ liệu máy chủ: ' + err.message, 'error');
+          if (!silent) addToast('Lỗi kết nối máy chủ: ' + err.message, 'error');
         } finally {
-          if (!isSilent) setLoading(false);
+          if (!silent) setLoading(false);
         }
       }, [addToast]);
 
-      // Telegram Fetch
-      const loadTelegramData = useCallback(async () => {
+      // Fetch Telegram
+      const loadTelegram = useCallback(async () => {
         try {
-          const [cfgRes, logsRes] = await Promise.all([
+          const [cfg, logs] = await Promise.all([
             fetch('/admin/telegram/config').then(r => r.json()),
             fetch('/admin/telegram/logs').then(r => r.json())
           ]);
-          if (cfgRes) {
-            setBotConfig({
-              token: cfgRes.bot_token || '',
-              admin_ids: cfgRes.admin_ids || '',
-              auto_start: !!cfgRes.auto_start
+          if (cfg) {
+            setTeleConfig({
+              bot_token: cfg.bot_token || '',
+              admin_ids: cfg.admin_ids || '',
+              auto_start: !!cfg.auto_start
             });
-            setBotStatus({
-              running: !!cfgRes.running,
-              username: cfgRes.bot_username || '',
-              total_admins: cfgRes.total_admins || 0,
-              updates_processed: cfgRes.updates_processed || 0
+            setTeleStatus({
+              running: !!cfg.running,
+              username: cfg.bot_username || '',
+              updates_processed: cfg.updates_processed || 0
             });
           }
-          if (logsRes && logsRes.logs) setBotLogs(logsRes.logs);
+          if (logs && logs.logs) setTeleLogs(logs.logs);
         } catch (err) {}
       }, []);
 
-      // Initial Mount & Auto Sync
       useEffect(() => {
-        loadAllData();
-        loadTelegramData();
-        const interval = setInterval(() => {
-          loadAllData(true);
-          if (activeTab === 'telegram') loadTelegramData();
+        loadData();
+        loadTelegram();
+        const timer = setInterval(() => {
+          loadData(true);
+          if (currentTab === 'telegram') loadTelegram();
         }, 12000);
-        return () => clearInterval(interval);
-      }, [loadAllData, loadTelegramData, activeTab]);
+        return () => clearInterval(timer);
+      }, [loadData, loadTelegram, currentTab]);
 
-      // Handle ESC key for modal
-      useEffect(() => {
-        const handleKeyDown = (e) => {
-          if (e.key === 'Escape' && rosterModal.open) {
-            setRosterModal(prev => ({ ...prev, open: false }));
-          }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-      }, [rosterModal.open]);
-
-      // KPI Aggregations
-      const stats = useMemo(() => {
+      // Tính toán tồn kho & KPI
+      const kpis = useMemo(() => {
         const totalTeams = teams.length;
-        const activeTeams = teams.filter(t => !t.ops_paused && (t.health === 'ok' || !t.health)).length;
         const totalCapacity = teams.reduce((acc, t) => acc + (t.capacity_detected || 0), 0);
         const freeSeats = teams.reduce((acc, t) => acc + (t.free_seats || 0), 0);
         const usedSeats = Math.max(0, totalCapacity - freeSeats);
-        const percentUsed = totalCapacity > 0 ? Math.round((usedSeats / totalCapacity) * 100) : 0;
-        return { totalTeams, activeTeams, totalCapacity, freeSeats, usedSeats, percentUsed };
-      }, [teams]);
+        const totalInvites = invites.length;
+        return { totalTeams, totalCapacity, freeSeats, usedSeats, totalInvites };
+      }, [teams, invites]);
 
-      // Open Roster Modal
+      // XỬ LÝ 1: Nạp Cookie Canva
+      const handleImportCookie = async (e) => {
+        e.preventDefault();
+        setCookieResult(null);
+        if (!cookieInput.trim()) {
+          addToast('Vui lòng dán chuỗi Raw Cookie Canva!', 'error');
+          return;
+        }
+        setCookieLoading(true);
+        try {
+          const fd = new URLSearchParams();
+          if (brandIdInput.trim()) fd.append('external_team_id', brandIdInput.trim());
+          fd.append('raw_cookie', cookieInput.trim());
+
+          const res = await fetch('/admin/sessions/import-form', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: fd.toString()
+          }).then(r => r.json());
+
+          if (res.status === 'ok') {
+            setCookieResult({
+              success: true,
+              message: `Đã nạp thành công! Đội: "${res.team_name}" • Sức chứa: ${res.capacity_detected} ghế • Ghế trống: ${res.free_seats} ghế`
+            });
+            addToast('Nạp Cookie & Nhận diện Team thành công!', 'success');
+            setCookieInput('');
+            setBrandIdInput('');
+            loadData(true);
+          } else {
+            setCookieResult({ success: false, message: res.error || 'Nạp Cookie thất bại' });
+            addToast('Lỗi: ' + (res.error || 'Nạp cookie thất bại'), 'error');
+          }
+        } catch (err) {
+          setCookieResult({ success: false, message: 'Lỗi mạng: ' + err.message });
+          addToast('Lỗi: ' + err.message, 'error');
+        } finally {
+          setCookieLoading(false);
+        }
+      };
+
+      // XỬ LÝ 2: Gửi Lời Mời Cho Khách
+      const handleSendInvite = async (e) => {
+        e.preventDefault();
+        setInviteResult(null);
+        const cleanEmail = customerEmail.trim().toLowerCase();
+        if (!cleanEmail || !cleanEmail.includes('@')) {
+          addToast('Vui lòng nhập email hợp lệ của khách hàng!', 'error');
+          return;
+        }
+        if (!orderCode.trim()) {
+          addToast('Vui lòng nhập hoặc tạo mã đơn hàng!', 'error');
+          return;
+        }
+
+        setInviteLoading(true);
+        try {
+          const fd = new URLSearchParams();
+          fd.append('order_code', orderCode.trim());
+          fd.append('email', cleanEmail);
+          fd.append('pool', 'canva_default');
+          fd.append('attempt', '1');
+
+          const res = await fetch('/admin/test-invite', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: fd.toString()
+          }).then(r => r.json());
+
+          if (res.worker_tick || res.admission) {
+            setInviteResult({
+              success: true,
+              message: `Đã gửi lời mời Canva thành công cho khách [${cleanEmail}] với mã đơn [${orderCode.trim()}]!`
+            });
+            addToast(`Đã gửi lời mời cho đơn ${orderCode}!`, 'success');
+            setCustomerEmail('');
+            setOrderCode(generateOrderCode());
+            loadData(true);
+          } else {
+            const err = res.detail || res.error || 'Không thể gửi lời mời';
+            setInviteResult({ success: false, message: err });
+            addToast('Lỗi: ' + err, 'error');
+          }
+        } catch (err) {
+          setInviteResult({ success: false, message: 'Lỗi: ' + err.message });
+          addToast('Lỗi kết nối: ' + err.message, 'error');
+        } finally {
+          setInviteLoading(false);
+        }
+      };
+
+      // XỬ LÝ: Xác nhận khách đã vào (Resolve)
+      const handleResolveOrder = async (oc) => {
+        try {
+          const res = await fetch(`/admin/invites/${oc}/resolve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ resolution: 'joined', note: 'Xác nhận trực tiếp từ Admin' })
+          }).then(r => r.json());
+
+          if (res.status === 'ok' || res.status === 'joined') {
+            addToast(`Đơn ${oc} đã được chuyển sang trạng thái ĐÃ VÀO (joined)!`, 'success');
+            loadData(true);
+          }
+        } catch (err) {
+          addToast('Lỗi: ' + err.message, 'error');
+        }
+      };
+
+      // XỬ LÝ: Gửi lại lời mời (Reinvite)
+      const handleReinvite = async (oc) => {
+        try {
+          const res = await fetch(`/admin/invites/${oc}/reinvite`, { method: 'POST' }).then(r => r.json());
+          if (res.status === 'ok') {
+            addToast(`Đã xếp hàng gửi lại lời mời cho đơn ${oc}!`, 'success');
+            loadData(true);
+          } else {
+            addToast('Lỗi gửi lại: ' + (res.error || 'Thất bại'), 'error');
+          }
+        } catch (err) {
+          addToast('Lỗi: ' + err.message, 'error');
+        }
+      };
+
+      // XỬ LÝ: Mở Modal Roster (Xem thành viên Team)
       const openRoster = async (team) => {
         setRosterModal({ open: true, team, members: [], loading: true, search: '' });
         try {
           const res = await fetch(`/admin/teams/${team.id}/roster`).then(r => r.json());
           setRosterModal(prev => ({ ...prev, members: res.members || [], loading: false }));
         } catch (err) {
-          addToast('Không thể tải danh sách thành viên: ' + err.message, 'error');
+          addToast('Lỗi tải danh sách thành viên: ' + err.message, 'error');
           setRosterModal(prev => ({ ...prev, loading: false }));
         }
       };
 
-      // Remove Member
+      // XỬ LÝ: Thu hồi ghế / Xóa thành viên
       const handleRemoveMember = async (email) => {
-        if (!confirm(`Bạn có chắc muốn xóa thành viên ${email} khỏi Team? Hành động này sẽ thu hồi ghế trên Canva!`)) return;
+        if (!confirm(`Bạn có chắc muốn xóa thành viên ${email} khỏi Team Canva này không?`)) return;
         try {
           const res = await fetch(`/admin/teams/${rosterModal.team.id}/members/delete`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email })
           }).then(r => r.json());
+
           if (res.status === 'ok') {
             addToast(`Đã thu hồi ghế của ${email}!`, 'success');
             setRosterModal(prev => ({
               ...prev,
               members: prev.members.filter(m => m.email.toLowerCase() !== email.toLowerCase())
             }));
-            loadAllData(true);
+            loadData(true);
           } else {
             addToast('Lỗi: ' + (res.error || 'Không thể xóa'), 'error');
           }
@@ -643,1998 +713,1357 @@ _ADMIN_HTML = """<!DOCTYPE html>
         }
       };
 
-      // Toggle Pause/Resume Team
-      const handleTogglePause = async (team) => {
-        const nextState = !team.ops_paused;
-        try {
-          const res = await fetch(`/admin/teams/${team.id}/ops-pause`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ops_paused: nextState, reason: nextState ? 'Tạm dừng thủ công' : 'Mở lại' })
-          }).then(r => r.json());
-          if (res.status === 'ok') {
-            addToast(nextState ? `Đã tạm dừng nhận đơn cho ${team.team_name}` : `Đã mở lại ${team.team_name}`, 'success');
-            loadAllData(true);
-          } else {
-            addToast('Lỗi cập nhật trạng thái', 'error');
-          }
-        } catch (err) {
-          addToast('Lỗi kết nối máy chủ', 'error');
-        }
-      };
-
-      // Trigger Team Scan
-      const handleScanTeam = async (teamId) => {
-        addToast('Đang quét và đồng bộ lại danh sách thành viên Canva...', 'info');
-        try {
-          const res = await fetch(`/admin/teams/${teamId}/scan`, { method: 'POST' }).then(r => r.json());
-          if (res.status === 'ok') {
-            addToast(`Quét thành công! Tổng: ${res.capacity} ghế, Còn trống: ${res.free_seats}`, 'success');
-            loadAllData(true);
-          } else {
-            addToast('Lỗi quét: ' + (res.error || 'Thất bại'), 'error');
-          }
-        } catch (err) {
-          addToast('Lỗi kết nối: ' + err.message, 'error');
-        }
-      };
-
-      // Manual Resolve Order
-      const handleResolveOrder = async (orderCode) => {
-        try {
-          const res = await fetch(`/admin/invites/${orderCode}/resolve`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ resolution: 'joined', note: 'Xác nhận thủ công từ Admin UI' })
-          }).then(r => r.json());
-          if (res.status === 'ok' || res.status === 'joined') {
-            addToast(`Đơn ${orderCode} đã được đánh dấu HOÀN THÀNH (joined)!`, 'success');
-            loadAllData(true);
-          } else {
-            addToast('Lỗi xử lý đơn', 'error');
-          }
-        } catch (err) {
-          addToast('Lỗi gọi API: ' + err.message, 'error');
-        }
-      };
-
-      // Reinvite Order
-      const handleReinviteOrder = async (orderCode) => {
-        try {
-          const res = await fetch(`/admin/invites/${orderCode}/reinvite`, { method: 'POST' }).then(r => r.json());
-          if (res.status === 'ok') {
-            addToast(`Đã xếp hàng gửi lại lời mời cho đơn ${orderCode}!`, 'success');
-            loadAllData(true);
-          } else {
-            addToast('Lỗi: ' + (res.error || 'Không thể gửi lại'), 'error');
-          }
-        } catch (err) {
-          addToast('Lỗi kết nối: ' + err.message, 'error');
-        }
-      };
-
-      // Filtered Teams
-      const filteredTeams = useMemo(() => {
-        return teams.filter(t => {
-          const matchSearch = (t.team_name || '').toLowerCase().includes(teamSearch.toLowerCase()) ||
-                              (t.external_team_id || '').toLowerCase().includes(teamSearch.toLowerCase()) ||
-                              (t.owner_email || '').toLowerCase().includes(teamSearch.toLowerCase());
-          if (!matchSearch) return false;
-          if (teamStatusFilter === 'ACTIVE') return !t.ops_paused;
-          if (teamStatusFilter === 'PAUSED') return t.ops_paused;
-          if (teamStatusFilter === 'FULL') return (t.free_seats || 0) <= 0;
-          return true;
-        });
-      }, [teams, teamSearch, teamStatusFilter]);
-
-      // Filtered Invites
+      // Lọc danh sách đơn hàng
       const filteredInvites = useMemo(() => {
         return invites.filter(inv => {
-          const matchSearch = (inv.order_code || '').toLowerCase().includes(orderSearch.toLowerCase()) ||
-                              (inv.email_masked || '').toLowerCase().includes(orderSearch.toLowerCase());
-          if (!matchSearch) return false;
-          if (orderStatusFilter !== 'ALL' && inv.status !== orderStatusFilter) return false;
+          const match = (inv.order_code || '').toLowerCase().includes(inviteSearch.toLowerCase()) ||
+                        (inv.email_masked || '').toLowerCase().includes(inviteSearch.toLowerCase());
+          if (!match) return false;
+          if (statusFilter !== 'ALL' && inv.status !== statusFilter) return false;
           return true;
         });
-      }, [invites, orderSearch, orderStatusFilter]);
+      }, [invites, inviteSearch, statusFilter]);
 
       return (
-        <div style={{ display: 'flex', width: '100%', minHeight: '100vh' }}>
-          {/* Toast Notification Stack */}
-          <Toast toasts={toasts} onDismiss={removeToast} />
-
-          {/* SIDEBAR */}
-          <aside style={{
-            width: 260,
-            background: 'rgba(11, 15, 25, 0.85)',
-            backdropFilter: 'blur(20px)',
-            borderRight: '1px solid var(--color-border)',
-            padding: '24px 16px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'sticky',
-            top: 0,
-            height: '100vh',
-            flexShrink: 0
-          }}>
-            <div>
-              {/* Brand Title */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '0 8px 24px', borderBottom: '1px solid var(--color-border)' }}>
-                <div style={{
-                  width: 38,
-                  height: 38,
+        <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+          {/* TOAST STACK */}
+          <div style={{ position: 'fixed', bottom: 20, right: 20, zIndex: 9999, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {toasts.map(t => (
+              <div
+                key={t.id}
+                style={{
+                  background: t.type === 'error' ? 'var(--color-danger)' : t.type === 'success' ? 'var(--color-success)' : 'var(--color-primary)',
+                  color: '#fff',
+                  padding: '12px 18px',
                   borderRadius: 10,
-                  background: 'linear-gradient(135deg, #6366f1 0%, #38bdf8 100%)',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  boxShadow: 'var(--shadow-lg)',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 4px 12px rgba(99, 102, 241, 0.4)'
-                }}>
-                  <Icon name="shield" size={20} color="#fff" />
-                </div>
-                <div>
-                  <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.3px', background: 'linear-gradient(90deg, #fff, #818cf8)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-                    VHPS CANVA
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-accent)', display: 'inline-block' }}></span>
-                    React 18 Architecture
-                  </div>
-                </div>
-              </div>
-
-              {/* Navigation Menu */}
-              <nav style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 20 }}>
-                {[
-                  { id: 'dashboard', label: 'Tổng Quan', icon: 'dashboard' },
-                  { id: 'teams', label: 'Quản Lý Team', icon: 'teams', badge: teams.length },
-                  { id: 'import', label: 'Nạp Cookie Canva', icon: 'import' },
-                  { id: 'invites', label: 'Đơn Hàng & Mời', icon: 'invites', badge: invites.length },
-                  { id: 'telegram', label: 'Bot Telegram', icon: 'telegram', live: botStatus.running },
-                  { id: 'api', label: 'Kết Nối API', icon: 'api' },
-                ].map(item => {
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => setActiveTab(item.id)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '10px 14px',
-                        borderRadius: 8,
-                        background: active ? 'linear-gradient(90deg, rgba(99, 102, 241, 0.2) 0%, rgba(99, 102, 241, 0.05) 100%)' : 'transparent',
-                        color: active ? '#fff' : 'var(--text-muted)',
-                        border: active ? '1px solid var(--color-border-active)' : '1px solid transparent',
-                        cursor: 'pointer',
-                        fontSize: 13,
-                        fontWeight: active ? 600 : 500,
-                        transition: 'all 160ms ease',
-                        textAlign: 'left'
-                      }}
-                      onMouseEnter={(e) => {
-                        if (!active) e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)';
-                      }}
-                      onMouseLeave={(e) => {
-                        if (!active) e.currentTarget.style.background = 'transparent';
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <Icon name={item.icon} size={17} color={active ? 'var(--color-primary)' : 'currentColor'} />
-                        <span>{item.label}</span>
-                      </div>
-                      {item.badge !== undefined && (
-                        <span style={{
-                          fontSize: 11,
-                          padding: '1px 7px',
-                          borderRadius: 12,
-                          background: active ? 'var(--color-primary)' : 'rgba(255, 255, 255, 0.08)',
-                          color: '#fff',
-                          fontWeight: 600
-                        }}>
-                          {item.badge}
-                        </span>
-                      )}
-                      {item.live && (
-                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--color-accent)', boxShadow: '0 0 8px var(--color-accent)' }}></span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
-
-            {/* Bottom Status Card */}
-            <div style={{
-              background: 'var(--color-card-subtle)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 10,
-              padding: '12px 14px',
-              fontSize: 11
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-dim)', marginBottom: 6 }}>
-                <span>Dung lượng kho</span>
-                <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{stats.usedSeats}/{stats.totalCapacity}</span>
-              </div>
-              <div style={{ width: '100%', height: 4, background: 'rgba(255, 255, 255, 0.1)', borderRadius: 2, overflow: 'hidden' }}>
-                <div style={{
-                  width: `${stats.percentUsed}%`,
-                  height: '100%',
-                  background: stats.percentUsed > 85 ? 'var(--color-destructive)' : 'var(--color-accent)',
-                  transition: 'width 0.4s ease'
-                }}></div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, color: 'var(--text-muted)' }}>
-                <span>Ghế trống còn lại:</span>
-                <span style={{ color: 'var(--color-accent)', fontWeight: 700 }}>{stats.freeSeats} ghế</span>
-              </div>
-            </div>
-          </aside>
-
-          {/* MAIN CONTENT AREA */}
-          <main style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowY: 'auto' }}>
-            {/* Top Bar Header */}
-            <header style={{
-              height: 64,
-              borderBottom: '1px solid var(--color-border)',
-              background: 'rgba(7, 11, 20, 0.75)',
-              backdropFilter: 'blur(16px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '0 28px',
-              position: 'sticky',
-              top: 0,
-              zIndex: 50
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <h1 style={{ fontSize: 17, fontWeight: 700, color: 'var(--text-main)', margin: 0 }}>
-                  {activeTab === 'dashboard' && 'Bảng Điều Khiển Tổng Quan'}
-                  {activeTab === 'teams' && 'Quản Lý Danh Sách Team Canva'}
-                  {activeTab === 'import' && 'Nạp Cookie & Nhận Diện Team'}
-                  {activeTab === 'invites' && 'Đơn Hàng & Trạng Thái Lời Mời'}
-                  {activeTab === 'telegram' && 'Trung Tâm Điều Khiển Telegram Bot'}
-                  {activeTab === 'api' && 'Tích Hợp API Ngoài (OpenAPI)'}
-                </h1>
-                <span style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '3px 9px',
-                  borderRadius: 20,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  background: 'rgba(16, 185, 129, 0.12)',
-                  color: 'var(--color-accent)',
-                  border: '1px solid rgba(16, 185, 129, 0.25)'
-                }}>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-accent)' }}></span>
-                  Hệ thống Sẵn sàng
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <a
-                  href="/docs"
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--text-muted)',
-                    padding: '6px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--color-border)',
-                    background: 'var(--color-card-subtle)',
-                    transition: 'all 150ms ease'
-                  }}
-                  onMouseEnter={(e) => e.currentTarget.style.color = '#fff'}
-                  onMouseLeave={(e) => e.currentTarget.style.color = 'var(--text-muted)'}
-                >
-                  <Icon name="external" size={14} />
-                  <span>Swagger API Docs</span>
-                </a>
-
-                <button
-                  onClick={() => { loadAllData(); if (activeTab === 'telegram') loadTelegramData(); addToast('Đã làm mới dữ liệu!', 'info'); }}
-                  disabled={loading}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    background: 'var(--color-primary)',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '7px 14px',
-                    borderRadius: 6,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                    boxShadow: 'var(--shadow-sm)',
-                    transition: 'all 180ms ease'
-                  }}
-                  onMouseEnter={(e) => !loading && (e.currentTarget.style.background = 'var(--color-primary-hover)')}
-                  onMouseLeave={(e) => !loading && (e.currentTarget.style.background = 'var(--color-primary)')}
-                >
-                  <Icon name="refresh" size={14} color="#fff" className={loading ? 'spin' : ''} />
-                  <span>{loading ? 'Đang đồng bộ...' : 'Làm mới'}</span>
-                </button>
-              </div>
-            </header>
-
-            {/* TAB CONTENTS */}
-            <div style={{ padding: '24px 28px', maxWidth: 1400, width: '100%', margin: '0 auto' }}>
-              {activeTab === 'dashboard' && (
-                <TabDashboard 
-                  stats={stats} 
-                  teams={teams} 
-                  invites={invites} 
-                  onSwitchTab={setActiveTab}
-                  onOpenRoster={openRoster}
-                />
-              )}
-
-              {activeTab === 'teams' && (
-                <TabTeams
-                  teams={filteredTeams}
-                  search={teamSearch}
-                  setSearch={setTeamSearch}
-                  statusFilter={teamStatusFilter}
-                  setStatusFilter={setTeamStatusFilter}
-                  viewMode={teamViewMode}
-                  setViewMode={setTeamViewMode}
-                  onOpenRoster={openRoster}
-                  onTogglePause={handleTogglePause}
-                  onScan={handleScanTeam}
-                  onRefresh={() => loadAllData()}
-                />
-              )}
-
-              {activeTab === 'import' && (
-                <TabImport 
-                  onSuccess={(info) => {
-                    addToast(`Nạp thành công! Đội: ${info.team_name} (Sức chứa: ${info.capacity})`, 'success');
-                    loadAllData();
-                    setActiveTab('teams');
-                  }} 
-                  onError={(err) => addToast('Lỗi nạp Cookie: ' + err, 'error')}
-                />
-              )}
-
-              {activeTab === 'invites' && (
-                <TabInvites
-                  invites={filteredInvites}
-                  search={orderSearch}
-                  setSearch={setOrderSearch}
-                  statusFilter={orderStatusFilter}
-                  setStatusFilter={setOrderStatusFilter}
-                  onResolve={handleResolveOrder}
-                  onReinvite={handleReinviteOrder}
-                  onRefresh={() => loadAllData()}
-                />
-              )}
-
-              {activeTab === 'telegram' && (
-                <TabTelegram
-                  config={botConfig}
-                  setConfig={setBotConfig}
-                  status={botStatus}
-                  logs={botLogs}
-                  showToken={showBotToken}
-                  setShowToken={setShowBotToken}
-                  onRefreshLogs={loadTelegramData}
-                  addToast={addToast}
-                />
-              )}
-
-              {activeTab === 'api' && (
-                <TabApiHub configSummary={configSummary} addToast={addToast} />
-              )}
-            </div>
-          </main>
-
-          {/* MEMBER ROSTER MODAL */}
-          {rosterModal.open && (
-            <RosterModal
-              modalState={rosterModal}
-              onClose={() => setRosterModal(prev => ({ ...prev, open: false }))}
-              onRemove={handleRemoveMember}
-            />
-          )}
-        </div>
-      );
-    }
-
-    // ==========================================
-    // SUB-COMPONENTS (TABS & MODALS)
-    // ==========================================
-
-    // --- 1. Tab Dashboard ---
-    function TabDashboard({ stats, teams, invites, onSwitchTab, onOpenRoster }) {
-      const sortedTeams = useMemo(() => {
-        return [...teams].sort((a, b) => (b.free_seats || 0) - (a.free_seats || 0)).slice(0, 5);
-      }, [teams]);
-
-      const recentOrders = useMemo(() => {
-        return [...invites].slice(0, 6);
-      }, [invites]);
-
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-          {/* 5 KPI Stat Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
-            {[
-              { label: 'Tổng Số Team', val: stats.totalTeams, sub: 'Đã liên kết', icon: 'teams', color: '#6366f1' },
-              { label: 'Đang Hoạt Động', val: stats.activeTeams, sub: 'Sẵn sàng nhận khách', icon: 'check', color: '#10b981' },
-              { label: 'Tổng Ghế (Capacity)', val: stats.totalCapacity, sub: 'Quy mô toàn hệ thống', icon: 'database', color: '#38bdf8' },
-              { label: 'Ghế Đã Dùng', val: stats.usedSeats, sub: `${stats.percentUsed}% công suất`, icon: 'users', color: '#f59e0b' },
-              { label: 'Ghế Còn Trống', val: stats.freeSeats, sub: 'Có thể gán ngay', icon: 'shield', color: '#10b981', highlight: true }
-            ].map((kpi, idx) => (
-              <div
-                key={idx}
-                style={{
-                  background: 'var(--color-card)',
-                  backdropFilter: 'blur(16px)',
-                  border: kpi.highlight ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid var(--color-border)',
-                  borderRadius: 12,
-                  padding: '20px 18px',
-                  boxShadow: 'var(--shadow-md)',
-                  position: 'relative',
-                  overflow: 'hidden',
-                  transition: 'transform 200ms ease, box-shadow 200ms ease'
+                  gap: 10
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-3px)'; e.currentTarget.style.boxShadow = 'var(--shadow-lg)'; }}
-                onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = 'var(--shadow-md)'; }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <div style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 500 }}>{kpi.label}</div>
-                  <div style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 8,
-                    background: `${kpi.color}15`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}>
-                    <Icon name={kpi.icon} size={16} color={kpi.color} />
-                  </div>
-                </div>
-                <div style={{ fontSize: 28, fontWeight: 800, color: '#fff', marginTop: 10, letterSpacing: '-0.5px' }}>
-                  {kpi.val}
-                </div>
-                <div style={{ fontSize: 11, color: kpi.highlight ? 'var(--color-accent)' : 'var(--text-dim)', marginTop: 4 }}>
-                  {kpi.sub}
-                </div>
+                <Icon name={t.type === 'error' ? 'alert' : t.type === 'success' ? 'check' : 'info'} size={18} color="#fff" />
+                <span>{t.msg}</span>
               </div>
             ))}
           </div>
 
-          {/* Overall Capacity Bar */}
-          <div style={{
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: '20px 24px',
-            boxShadow: 'var(--shadow-md)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div>
-                <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>Công Suất Kho Ghế Canva Toàn Hệ Thống</h3>
-                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '2px 0 0' }}>Tổng hợp tất cả pool và phân bổ tự động cho đơn hàng</p>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <span style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-main)' }}>{stats.usedSeats}</span>
-                <span style={{ fontSize: 13, color: 'var(--text-dim)' }}> / {stats.totalCapacity} ghế ({stats.percentUsed}%)</span>
-              </div>
-            </div>
-            <div style={{ width: '100%', height: 10, background: 'rgba(255, 255, 255, 0.08)', borderRadius: 6, overflow: 'hidden' }}>
-              <div style={{
-                width: `${stats.percentUsed}%`,
-                height: '100%',
-                background: 'linear-gradient(90deg, #6366f1, #10b981)',
-                borderRadius: 6,
-                transition: 'width 0.5s ease'
-              }}></div>
-            </div>
-          </div>
-
-          {/* 2-Column Split: Top Teams & Recent Invites */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: 20 }}>
-            {/* Top Teams By Availability */}
-            <div style={{
-              background: 'var(--color-card)',
-              backdropFilter: 'blur(16px)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 12,
-              padding: '20px',
-              boxShadow: 'var(--shadow-md)'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Icon name="teams" size={16} color="var(--color-primary)" />
-                  Team Còn Nhiều Ghế Trống Nhất
-                </h3>
-                <button
-                  onClick={() => onSwitchTab('teams')}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-secondary)', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}
-                >
-                  Xem tất cả →
-                </button>
-              </div>
-
-              {sortedTeams.length === 0 ? (
-                <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-dim)', fontSize: 13 }}>
-                  Chưa có team nào được nạp vào hệ thống.
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {sortedTeams.map(t => (
-                    <div
-                      key={t.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '10px 14px',
-                        background: 'var(--color-card-subtle)',
-                        borderRadius: 8,
-                        border: '1px solid var(--color-border)'
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 13, color: '#fff' }}>{t.team_name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono' }}>
-                          Brand: {t.external_team_id || 'N/A'} • Pool: {t.pool}
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <div style={{ textAlign: 'right' }}>
-                          <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--color-accent)' }}>{t.free_seats}</span>
-                          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>/{t.capacity_detected} trống</span>
-                        </div>
-                        <button
-                          onClick={() => onOpenRoster(t)}
-                          style={{
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            color: 'var(--color-secondary)',
-                            border: '1px solid rgba(99, 102, 241, 0.3)',
-                            padding: '4px 8px',
-                            borderRadius: 6,
-                            fontSize: 11,
-                            cursor: 'pointer',
-                            fontWeight: 600
-                          }}
-                        >
-                          Roster
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Recent Orders List */}
-            <div style={{
-              background: 'var(--color-card)',
-              backdropFilter: 'blur(16px)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 12,
-              padding: '20px',
-              boxShadow: 'var(--shadow-md)'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Icon name="invites" size={16} color="var(--color-accent)" />
-                  Đơn Hàng Gần Đây
-                </h3>
-                <button
-                  onClick={() => onSwitchTab('invites')}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-secondary)', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}
-                >
-                  Xem đơn hàng →
-                </button>
-              </div>
-
-              {recentOrders.length === 0 ? (
-                <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-dim)', fontSize: 13 }}>
-                  Chưa có đơn hàng nào được tạo.
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {recentOrders.map(inv => {
-                    const statusColor = inv.status === 'joined' ? 'var(--color-accent)' : 
-                                        inv.status === 'invited' ? 'var(--color-primary)' : 
-                                        'var(--color-warning)';
-                    return (
-                      <div
-                        key={inv.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '10px 14px',
-                          background: 'var(--color-card-subtle)',
-                          borderRadius: 8,
-                          border: '1px solid var(--color-border)'
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontWeight: 600, fontSize: 13, color: '#fff', fontFamily: 'JetBrains Mono' }}>
-                            {inv.order_code}
-                          </div>
-                          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                            {inv.email_masked} • Team #{inv.team_id || 'Auto'}
-                          </div>
-                        </div>
-                        <span style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          padding: '3px 8px',
-                          borderRadius: 12,
-                          background: `${statusColor}18`,
-                          color: statusColor,
-                          border: `1px solid ${statusColor}40`
-                        }}>
-                          {inv.status}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    // --- 2. Tab Teams ---
-    function TabTeams({ teams, search, setSearch, statusFilter, setStatusFilter, viewMode, setViewMode, onOpenRoster, onTogglePause, onScan, onRefresh }) {
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* Action & Filter Bar */}
-          <div style={{
+          {/* TOP NAVBAR */}
+          <header style={{
+            background: 'var(--bg-surface)',
+            borderBottom: '1px solid var(--color-border)',
+            padding: '14px 28px',
             display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
             alignItems: 'center',
-            gap: 12,
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: '14px 18px'
+            justifyContent: 'space-between',
+            position: 'sticky',
+            top: 0,
+            zIndex: 40
           }}>
-            {/* Search Input */}
-            <div style={{ position: 'relative', width: 320, maxWidth: '100%' }}>
-              <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }}>
-                <Icon name="search" size={16} />
-              </span>
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm team theo tên, Brand ID, email..."
-                style={{
-                  width: '100%',
-                  background: 'rgba(0, 0, 0, 0.25)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 8,
-                  padding: '8px 12px 8px 36px',
-                  color: '#fff',
-                  fontSize: 13,
-                  outline: 'none'
-                }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              <div style={{
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                background: 'linear-gradient(135deg, #6366f1 0%, #10b981 100%)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
+              }}>
+                <Icon name="shield" size={20} color="#fff" />
+              </div>
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 800, color: '#fff', letterSpacing: '-0.3px' }}>
+                  VIỆT HÀ SHOP — CANVA PRO MANAGER
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Hệ Thống Tự Động Quản Lý Đội & Gửi Lời Mời Khách Hàng
+                </div>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              {/* Filter Select */}
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+            {/* TAB SELECTOR */}
+            <nav style={{ display: 'flex', background: 'var(--bg-surface-subtle)', borderRadius: 10, padding: 4, border: '1px solid var(--color-border)' }}>
+              {[
+                { id: 'ops', label: 'Tác Vụ & Đơn Hàng', icon: 'home' },
+                { id: 'teams', label: `Quản Lý Các Team (${teams.length})`, icon: 'teams' },
+                { id: 'telegram', label: 'Bot Telegram', icon: 'telegram', live: teleStatus.running },
+                { id: 'api', label: 'Kết Nối API', icon: 'api' }
+              ].map(tab => {
+                const active = currentTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setCurrentTab(tab.id)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '8px 16px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: active ? 'var(--color-primary)' : 'transparent',
+                      color: active ? '#fff' : 'var(--text-muted)',
+                      fontSize: 13,
+                      fontWeight: active ? 700 : 500,
+                      cursor: 'pointer',
+                      transition: 'all 150ms ease'
+                    }}
+                  >
+                    <Icon name={tab.icon} size={16} color={active ? '#fff' : 'currentColor'} />
+                    <span>{tab.label}</span>
+                    {tab.live && (
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-success)', display: 'inline-block' }}></span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* QUICK ACTIONS */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <button
+                onClick={() => { loadData(); addToast('Đã làm mới dữ liệu!', 'info'); }}
+                disabled={loading}
                 style={{
-                  background: 'rgba(0, 0, 0, 0.25)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  background: 'var(--bg-surface-elevated)',
                   border: '1px solid var(--color-border)',
+                  color: 'var(--text-main)',
+                  padding: '7px 14px',
                   borderRadius: 8,
-                  padding: '8px 12px',
-                  color: '#fff',
-                  fontSize: 13,
-                  outline: 'none',
+                  fontSize: 12,
+                  fontWeight: 600,
                   cursor: 'pointer'
                 }}
               >
-                <option value="ALL">Tất cả trạng thái</option>
-                <option value="ACTIVE">Đang hoạt động</option>
-                <option value="PAUSED">Đang tạm dừng</option>
-                <option value="FULL">Đã đầy ghế</option>
-              </select>
-
-              {/* View Switcher */}
-              <div style={{ display: 'flex', background: 'rgba(0, 0, 0, 0.25)', borderRadius: 8, border: '1px solid var(--color-border)', padding: 2 }}>
-                <button
-                  onClick={() => setViewMode('grid')}
-                  style={{
-                    background: viewMode === 'grid' ? 'var(--color-primary)' : 'transparent',
-                    border: 'none',
-                    borderRadius: 6,
-                    padding: '6px 10px',
-                    color: '#fff',
-                    cursor: 'pointer',
-                    fontSize: 12,
-                    fontWeight: 600
-                  }}
-                >
-                  Lưới
-                </button>
-                <button
-                  onClick={() => setViewMode('table')}
-                  style={{
-                    background: viewMode === 'table' ? 'var(--color-primary)' : 'transparent',
-                    border: 'none',
-                    borderRadius: 6,
-                    padding: '6px 10px',
-                    color: '#fff',
-                    cursor: 'pointer',
-                    fontSize: 12,
-                    fontWeight: 600
-                  }}
-                >
-                  Bảng
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Teams Content */}
-          {teams.length === 0 ? (
-            <div style={{
-              background: 'var(--color-card)',
-              borderRadius: 12,
-              padding: 40,
-              textAlign: 'center',
-              border: '1px solid var(--color-border)',
-              color: 'var(--text-dim)'
-            }}>
-              Không tìm thấy team nào khớp với tiêu chí tìm kiếm.
-            </div>
-          ) : viewMode === 'grid' ? (
-            /* GRID VIEW */
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
-              {teams.map(t => {
-                const isPaused = t.ops_paused;
-                const percent = t.capacity_detected > 0 ? Math.round(((t.capacity_detected - t.free_seats) / t.capacity_detected) * 100) : 0;
-                return (
-                  <div
-                    key={t.id}
-                    style={{
-                      background: 'var(--color-card)',
-                      backdropFilter: 'blur(16px)',
-                      border: isPaused ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid var(--color-border)',
-                      borderRadius: 12,
-                      padding: 18,
-                      boxShadow: 'var(--shadow-md)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: 14,
-                      opacity: isPaused ? 0.8 : 1,
-                      transition: 'all 200ms ease'
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                        <div>
-                          <h4 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0 }}>{t.team_name}</h4>
-                          <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono', marginTop: 2 }}>
-                            Brand ID: {t.external_team_id || 'N/A'}
-                          </div>
-                        </div>
-                        <span style={{
-                          fontSize: 10,
-                          fontWeight: 700,
-                          padding: '3px 8px',
-                          borderRadius: 12,
-                          background: isPaused ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                          color: isPaused ? 'var(--color-destructive)' : 'var(--color-accent)',
-                          border: isPaused ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid rgba(16, 185, 129, 0.3)'
-                        }}>
-                          {isPaused ? 'TẠM DỪNG' : 'HOẠT ĐỘNG'}
-                        </span>
-                      </div>
-
-                      {/* Capacity Progress Bar */}
-                      <div style={{ marginTop: 14 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
-                          <span>Công suất</span>
-                          <span><strong>{t.capacity_detected - t.free_seats}</strong>/{t.capacity_detected} ({percent}%)</span>
-                        </div>
-                        <div style={{ width: '100%', height: 6, background: 'rgba(255, 255, 255, 0.08)', borderRadius: 3, overflow: 'hidden' }}>
-                          <div style={{
-                            width: `${percent}%`,
-                            height: '100%',
-                            background: percent > 85 ? 'var(--color-destructive)' : 'var(--color-accent)'
-                          }}></div>
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-dim)', marginTop: 12 }}>
-                        <span>Pool: <strong style={{ color: 'var(--text-muted)' }}>{t.pool}</strong></span>
-                        <span>Còn trống: <strong style={{ color: 'var(--color-accent)' }}>{t.free_seats} ghế</strong></span>
-                      </div>
-                    </div>
-
-                    {/* Actions */}
-                    <div style={{ display: 'flex', gap: 8, paddingTop: 12, borderTop: '1px solid var(--color-border)' }}>
-                      <button
-                        onClick={() => onOpenRoster(t)}
-                        style={{
-                          flex: 1,
-                          background: 'rgba(99, 102, 241, 0.12)',
-                          color: 'var(--color-secondary)',
-                          border: '1px solid rgba(99, 102, 241, 0.25)',
-                          padding: '7px 10px',
-                          borderRadius: 6,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        DS Member
-                      </button>
-
-                      <button
-                        onClick={() => onScan(t.id)}
-                        title="Quét đồng bộ lại thành viên từ Canva"
-                        style={{
-                          background: 'var(--color-card-subtle)',
-                          color: 'var(--text-muted)',
-                          border: '1px solid var(--color-border)',
-                          padding: '7px 10px',
-                          borderRadius: 6,
-                          fontSize: 12,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        Quét
-                      </button>
-
-                      <button
-                        onClick={() => onTogglePause(t)}
-                        style={{
-                          background: isPaused ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
-                          color: isPaused ? 'var(--color-accent)' : 'var(--color-destructive)',
-                          border: isPaused ? '1px solid rgba(16, 185, 129, 0.25)' : '1px solid rgba(239, 68, 68, 0.25)',
-                          padding: '7px 10px',
-                          borderRadius: 6,
-                          fontSize: 12,
-                          cursor: 'pointer',
-                          fontWeight: 600
-                        }}
-                      >
-                        {isPaused ? 'Mở lại' : 'Dừng'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            /* TABLE VIEW */
-            <div style={{
-              background: 'var(--color-card)',
-              backdropFilter: 'blur(16px)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 12,
-              overflow: 'hidden',
-              boxShadow: 'var(--shadow-md)'
-            }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ background: 'rgba(0, 0, 0, 0.25)', borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
-                    <th style={{ padding: '12px 16px' }}>TÊN TEAM</th>
-                    <th style={{ padding: '12px 16px' }}>BRAND ID</th>
-                    <th style={{ padding: '12px 16px' }}>POOL</th>
-                    <th style={{ padding: '12px 16px' }}>SỨC CHỨA</th>
-                    <th style={{ padding: '12px 16px' }}>CÒN TRỐNG</th>
-                    <th style={{ padding: '12px 16px' }}>TRẠNG THÁI</th>
-                    <th style={{ padding: '12px 16px', textAlign: 'right' }}>THAO TÁC</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {teams.map(t => (
-                    <tr key={t.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
-                      <td style={{ padding: '14px 16px', fontWeight: 600, color: '#fff' }}>{t.team_name}</td>
-                      <td style={{ padding: '14px 16px', fontFamily: 'JetBrains Mono', color: 'var(--text-muted)' }}>{t.external_team_id || '-'}</td>
-                      <td style={{ padding: '14px 16px', color: 'var(--text-muted)' }}>{t.pool}</td>
-                      <td style={{ padding: '14px 16px', fontWeight: 600 }}>{t.capacity_detected}</td>
-                      <td style={{ padding: '14px 16px', fontWeight: 700, color: 'var(--color-accent)' }}>{t.free_seats}</td>
-                      <td style={{ padding: '14px 16px' }}>
-                        <span style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: 12,
-                          background: t.ops_paused ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                          color: t.ops_paused ? 'var(--color-destructive)' : 'var(--color-accent)'
-                        }}>
-                          {t.ops_paused ? 'Tạm dừng' : 'Hoạt động'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                        <button
-                          onClick={() => onOpenRoster(t)}
-                          style={{
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            color: 'var(--color-secondary)',
-                            border: '1px solid rgba(99, 102, 241, 0.3)',
-                            padding: '4px 10px',
-                            borderRadius: 6,
-                            fontSize: 12,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            marginRight: 6
-                          }}
-                        >
-                          Roster
-                        </button>
-                        <button
-                          onClick={() => onTogglePause(t)}
-                          style={{
-                            background: t.ops_paused ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                            color: t.ops_paused ? 'var(--color-accent)' : 'var(--color-destructive)',
-                            border: 'none',
-                            padding: '4px 10px',
-                            borderRadius: 6,
-                            fontSize: 12,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          {t.ops_paused ? 'Mở lại' : 'Dừng'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    // --- 3. Tab Import ---
-    function TabImport({ onSuccess, onError }) {
-      const [brandId, setBrandId] = useState('');
-      const [rawCookie, setRawCookie] = useState('');
-      const [submitting, setSubmitting] = useState(false);
-
-      const handleSubmit = async (e) => {
-        e.preventDefault();
-        if (!rawCookie.trim()) {
-          onError('Vui lòng dán chuỗi Raw Cookie Canva!');
-          return;
-        }
-        setSubmitting(true);
-        try {
-          const formBody = new URLSearchParams();
-          if (brandId.trim()) formBody.append('external_team_id', brandId.trim());
-          formBody.append('raw_cookie', rawCookie.trim());
-
-          const res = await fetch('/admin/sessions/import-form', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: formBody.toString()
-          }).then(r => r.json());
-
-          if (res.status === 'ok') {
-            onSuccess({
-              team_name: res.team_name || 'Canva Team',
-              capacity: res.capacity_detected || 0
-            });
-            setBrandId('');
-            setRawCookie('');
-          } else {
-            onError(res.error || 'Nạp cookie thất bại');
-          }
-        } catch (err) {
-          onError(err.message);
-        } finally {
-          setSubmitting(false);
-        }
-      };
-
-      return (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 24 }}>
-          {/* Form */}
-          <div style={{
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: 24,
-            boxShadow: 'var(--shadow-md)'
-          }}>
-            <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Icon name="import" size={18} color="var(--color-primary)" />
-              Nạp Cookie Canva & Tự Động Quét Team
-            </h3>
-            <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 20px' }}>
-              Chỉ cần dán Brand ID (tùy chọn) và Raw Cookie từ F12. Hệ thống sẽ tự động quét thông tin team, sức chứa và danh sách thành viên hiện có.
-            </p>
-
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
-                  Mã Brand ID (Để trống sẽ tự động trích xuất từ Cookie):
-                </label>
-                <input
-                  type="text"
-                  value={brandId}
-                  onChange={(e) => setBrandId(e.target.value)}
-                  placeholder="VD: BAHYANr--xI hoặc để trống"
-                  style={{
-                    width: '100%',
-                    background: 'rgba(0, 0, 0, 0.25)',
-                    border: '1px solid var(--color-border)',
-                    borderRadius: 8,
-                    padding: '10px 14px',
-                    color: '#fff',
-                    fontSize: 13,
-                    fontFamily: 'JetBrains Mono',
-                    outline: 'none'
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
-                  Raw Cookie (Dán nguyên chuỗi Cookie từ Network):
-                </label>
-                <textarea
-                  rows="8"
-                  value={rawCookie}
-                  onChange={(e) => setRawCookie(e.target.value)}
-                  placeholder="CAZ=...; __cuid=...; CB=...; hoặc c_user=..."
-                  style={{
-                    width: '100%',
-                    background: 'rgba(0, 0, 0, 0.25)',
-                    border: '1px solid var(--color-border)',
-                    borderRadius: 8,
-                    padding: '12px 14px',
-                    color: '#fff',
-                    fontSize: 12,
-                    fontFamily: 'JetBrains Mono',
-                    outline: 'none',
-                    resize: 'vertical'
-                  }}
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting}
-                style={{
-                  background: 'linear-gradient(90deg, #6366f1, #38bdf8)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 8,
-                  padding: '12px 20px',
-                  fontSize: 14,
-                  fontWeight: 700,
-                  cursor: submitting ? 'not-allowed' : 'pointer',
-                  boxShadow: 'var(--shadow-md)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                  marginTop: 6
-                }}
-              >
-                <Icon name="import" size={16} color="#fff" />
-                <span>{submitting ? 'Đang phân tích Cookie & Quét Canva...' : 'Nạp Cookie & Nhận Diện Team'}</span>
+                <Icon name="refresh" size={14} className={loading ? 'spinner' : ''} />
+                <span>Làm mới</span>
               </button>
-            </form>
-          </div>
-
-          {/* Quick Guide */}
-          <div style={{
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: 24,
-            boxShadow: 'var(--shadow-md)'
-          }}>
-            <h3 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Icon name="shield" size={16} color="var(--color-accent)" />
-              Hướng Dẫn Lấy Cookie Canva (3 Bước)
-            </h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 13, color: 'var(--text-muted)' }}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                <span style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: '50%',
-                  background: 'rgba(99, 102, 241, 0.2)',
-                  color: 'var(--color-primary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontWeight: 700,
-                  fontSize: 12,
-                  flexShrink: 0
-                }}>1</span>
-                <div>
-                  <strong style={{ color: '#fff' }}>Đăng nhập Canva bằng trình duyệt:</strong> Truy cập vào tài khoản chủ sở hữu (Owner) hoặc Admin của Team Canva cần quản lý.
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                <span style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: '50%',
-                  background: 'rgba(99, 102, 241, 0.2)',
-                  color: 'var(--color-primary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontWeight: 700,
-                  fontSize: 12,
-                  flexShrink: 0
-                }}>2</span>
-                <div>
-                  <strong style={{ color: '#fff' }}>Bật F12 và sao chép Cookie:</strong> Bấm F12 → sang tab <code style={{ color: 'var(--color-secondary)' }}>Network (Mạng)</code> → bấm F5 lại trang → bấm vào một request bất kỳ của canva.com → sao chép toàn bộ giá trị trong <code style={{ color: 'var(--color-secondary)' }}>Cookie</code> thuộc Request Headers.
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                <span style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: '50%',
-                  background: 'rgba(99, 102, 241, 0.2)',
-                  color: 'var(--color-primary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontWeight: 700,
-                  fontSize: 12,
-                  flexShrink: 0
-                }}>3</span>
-                <div>
-                  <strong style={{ color: '#fff' }}>Dán vào form và bấm Nạp:</strong> Hệ thống tự động trích xuất Brand ID và cập nhật kho ghế ngay lập tức.
-                </div>
-              </div>
             </div>
-          </div>
-        </div>
-      );
-    }
+          </header>
 
-    // --- 4. Tab Invites ---
-    function TabInvites({ invites, search, setSearch, statusFilter, setStatusFilter, onResolve, onReinvite, onRefresh }) {
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* Filter Bar */}
-          <div style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: '14px 18px'
-          }}>
-            <div style={{ position: 'relative', width: 320, maxWidth: '100%' }}>
-              <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }}>
-                <Icon name="search" size={16} />
-              </span>
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm mã đơn hàng hoặc email..."
-                style={{
-                  width: '100%',
-                  background: 'rgba(0, 0, 0, 0.25)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 8,
-                  padding: '8px 12px 8px 36px',
-                  color: '#fff',
-                  fontSize: 13,
-                  outline: 'none'
-                }}
-              />
-            </div>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              style={{
-                background: 'rgba(0, 0, 0, 0.25)',
-                border: '1px solid var(--color-border)',
-                borderRadius: 8,
-                padding: '8px 12px',
-                color: '#fff',
-                fontSize: 13,
-                outline: 'none',
-                cursor: 'pointer'
-              }}
-            >
-              <option value="ALL">Tất cả trạng thái</option>
-              <option value="invited">Đã gửi thư (invited)</option>
-              <option value="joined">Đã tham gia (joined)</option>
-              <option value="failed">Lỗi (failed)</option>
-              <option value="held">Đang giữ chỗ (held)</option>
-            </select>
-          </div>
-
-          {/* Invites Table */}
-          <div style={{
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            overflow: 'hidden',
-            boxShadow: 'var(--shadow-md)'
-          }}>
-            {invites.length === 0 ? (
-              <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)', fontSize: 13 }}>
-                Không tìm thấy đơn hàng nào.
-              </div>
-            ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ background: 'rgba(0, 0, 0, 0.25)', borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
-                    <th style={{ padding: '12px 16px' }}>MÃ ĐƠN HÀNG</th>
-                    <th style={{ padding: '12px 16px' }}>EMAIL KHÁCH</th>
-                    <th style={{ padding: '12px 16px' }}>TEAM / POOL</th>
-                    <th style={{ padding: '12px 16px' }}>TRẠNG THÁI</th>
-                    <th style={{ padding: '12px 16px' }}>LẦN THỬ</th>
-                    <th style={{ padding: '12px 16px', textAlign: 'right' }}>THAO TÁC</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {invites.map(inv => {
-                    const isJoined = inv.status === 'joined';
-                    const statusColor = isJoined ? 'var(--color-accent)' : 
-                                        inv.status === 'invited' ? 'var(--color-primary)' : 
-                                        inv.status === 'failed' ? 'var(--color-destructive)' : 'var(--color-warning)';
-                    return (
-                      <tr key={inv.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
-                        <td style={{ padding: '14px 16px', fontWeight: 600, fontFamily: 'JetBrains Mono', color: '#fff' }}>
-                          {inv.order_code}
-                        </td>
-                        <td style={{ padding: '14px 16px', color: 'var(--text-muted)' }}>
-                          {inv.email_masked}
-                        </td>
-                        <td style={{ padding: '14px 16px', color: 'var(--text-dim)' }}>
-                          Team #{inv.team_id || 'Auto'} ({inv.pool})
-                        </td>
-                        <td style={{ padding: '14px 16px' }}>
-                          <span style={{
-                            fontSize: 11,
-                            fontWeight: 700,
-                            padding: '3px 8px',
-                            borderRadius: 12,
-                            background: `${statusColor}18`,
-                            color: statusColor,
-                            border: `1px solid ${statusColor}40`
-                          }}>
-                            {inv.status}
-                          </span>
-                        </td>
-                        <td style={{ padding: '14px 16px', color: 'var(--text-dim)' }}>
-                          {inv.attempt}/3
-                        </td>
-                        <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                          {!isJoined && (
-                            <button
-                              onClick={() => onResolve(inv.order_code)}
-                              style={{
-                                background: 'rgba(16, 185, 129, 0.15)',
-                                color: 'var(--color-accent)',
-                                border: '1px solid rgba(16, 185, 129, 0.3)',
-                                padding: '4px 10px',
-                                borderRadius: 6,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                marginRight: 6
-                              }}
-                            >
-                              Đã vào (Resolve)
-                            </button>
-                          )}
-                          <button
-                            onClick={() => onReinvite(inv.order_code)}
-                            style={{
-                              background: 'rgba(99, 102, 241, 0.15)',
-                              color: 'var(--color-secondary)',
-                              border: '1px solid rgba(99, 102, 241, 0.3)',
-                              padding: '4px 10px',
-                              borderRadius: 6,
-                              fontSize: 11,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            Gửi lại
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    // --- 5. Tab Telegram ---
-    function TabTelegram({ config, setConfig, status, logs, showToken, setShowToken, onRefreshLogs, addToast }) {
-      const [testing, setTesting] = useState(false);
-      const [saving, setSaving] = useState(false);
-
-      const handleTest = async () => {
-        if (!config.token.trim()) {
-          addToast('Vui lòng nhập Bot Token!', 'error');
-          return;
-        }
-        setTesting(true);
-        try {
-          const res = await fetch('/admin/telegram/test', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: config.token.trim() })
-          }).then(r => r.json());
-
-          if (res.success) {
-            addToast(`Kết nối thành công tới Bot: @${res.bot.username} (${res.bot.first_name})`, 'success');
-          } else {
-            addToast('Lỗi xác thực Bot: ' + (res.error || 'Token không hợp lệ'), 'error');
-          }
-        } catch (err) {
-          addToast('Lỗi kết nối máy chủ Telegram: ' + err.message, 'error');
-        } finally {
-          setTesting(false);
-        }
-      };
-
-      const handleSave = async () => {
-        setSaving(true);
-        try {
-          const res = await fetch('/admin/telegram/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              bot_token: config.token.trim(),
-              admin_ids: config.admin_ids.trim(),
-              auto_start: config.auto_start ? 1 : 0
-            })
-          }).then(r => r.json());
-          if (res.status === 'ok') {
-            addToast('Đã lưu cấu hình Bot Telegram!', 'success');
-            onRefreshLogs();
-          } else {
-            addToast('Lỗi lưu cấu hình', 'error');
-          }
-        } catch (err) {
-          addToast('Lỗi gọi API: ' + err.message, 'error');
-        } finally {
-          setSaving(false);
-        }
-      };
-
-      const handleStartBot = async () => {
-        try {
-          const res = await fetch('/admin/telegram/start', { method: 'POST' }).then(r => r.json());
-          if (res.status === 'ok') {
-            addToast(`Khởi động Bot Telegram thành công: @${res.bot.username}`, 'success');
-            onRefreshLogs();
-          } else {
-            addToast('Lỗi khởi động Bot: ' + res.error, 'error');
-          }
-        } catch (err) {
-          addToast('Lỗi kết nối: ' + err.message, 'error');
-        }
-      };
-
-      const handleStopBot = async () => {
-        try {
-          const res = await fetch('/admin/telegram/stop', { method: 'POST' }).then(r => r.json());
-          if (res.status === 'ok') {
-            addToast('Đã dừng Bot Telegram!', 'info');
-            onRefreshLogs();
-          }
-        } catch (err) {
-          addToast('Lỗi: ' + err.message, 'error');
-        }
-      };
-
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-          {/* Bot Status Card */}
-          <div style={{
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: 20,
-            boxShadow: 'var(--shadow-md)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 16
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          {/* MAIN CONTENT */}
+          <main style={{ flex: 1, maxWidth: 1320, width: '100%', margin: '0 auto', padding: '24px 20px' }}>
+            
+            {/* KPI STATS BANNER */}
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: 16,
+              marginBottom: 24
+            }}>
               <div style={{
-                width: 44,
-                height: 44,
-                borderRadius: 10,
-                background: status.running ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-lg)',
+                padding: '16px 20px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'center'
+                gap: 16
               }}>
-                <Icon name="telegram" size={24} color={status.running ? 'var(--color-accent)' : 'var(--color-destructive)'} />
+                <div style={{ width: 44, height: 44, borderRadius: 10, background: 'rgba(99, 102, 241, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="teams" size={22} color="var(--color-primary)" />
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Tổng Số Team Canva</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: '#fff' }}>{kpis.totalTeams} <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-dim)' }}>đội</span></div>
+                </div>
               </div>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#fff' }}>
-                    Telegram Bot Manager
-                  </h3>
-                  <span style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    padding: '2px 8px',
-                    borderRadius: 12,
-                    background: status.running ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                    color: status.running ? 'var(--color-accent)' : 'var(--color-destructive)'
+
+              <div style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid rgba(16, 185, 129, 0.3)',
+                borderRadius: 'var(--radius-lg)',
+                padding: '16px 20px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 16
+              }}>
+                <div style={{ width: 44, height: 44, borderRadius: 10, background: 'rgba(16, 185, 129, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="check" size={22} color="var(--color-success)" />
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--color-success)', fontWeight: 600 }}>Ghế Còn Trống (Bán Ngay)</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--color-success)' }}>{kpis.freeSeats} <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-dim)' }}>ghế sẵn sàng</span></div>
+                </div>
+              </div>
+
+              <div style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-lg)',
+                padding: '16px 20px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 16
+              }}>
+                <div style={{ width: 44, height: 44, borderRadius: 10, background: 'rgba(245, 158, 11, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="user" size={22} color="var(--color-warning)" />
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Ghế Đã Có Khách Dùng</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: '#fff' }}>{kpis.usedSeats} / {kpis.totalCapacity} <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-dim)' }}>ghế</span></div>
+                </div>
+              </div>
+
+              <div style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-lg)',
+                padding: '16px 20px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 16
+              }}>
+                <div style={{ width: 44, height: 44, borderRadius: 10, background: 'rgba(56, 189, 248, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="send" size={22} color="#38bdf8" />
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Tổng Lời Mời / Đơn Hàng</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: '#fff' }}>{kpis.totalInvites} <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-dim)' }}>đơn</span></div>
+                </div>
+              </div>
+            </div>
+
+            {/* TAB 1: TÁC VỤ & ĐƠN HÀNG (CORE OPERATIONS) */}
+            {currentTab === 'ops' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+                
+                {/* 2 KHỐI THAO TÁC SONG SONG TRÊN CÙNG */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))', gap: 20 }}>
+                  
+                  {/* KHỐI 1: NẠP COOKIE CANVA */}
+                  <div style={{
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-lg)',
+                    padding: 22,
+                    boxShadow: 'var(--shadow-md)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between'
                   }}>
-                    {status.running ? 'ĐANG CHẠY' : 'ĐÃ DỪNG'}
-                  </span>
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {status.running ? `@${status.username} • Đã xử lý: ${status.updates_processed} tin nhắn` : 'Bot chưa được kích hoạt hoặc chưa lưu token.'}
-                </div>
-              </div>
-            </div>
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: '50%',
+                            background: 'var(--color-primary-light)',
+                            color: 'var(--color-primary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: 13
+                          }}>1</span>
+                          <h2 style={{ fontSize: 16, fontWeight: 700, color: '#fff', margin: 0 }}>
+                            Nạp Cookie Canva & Quét Team
+                          </h2>
+                        </div>
 
-            <div style={{ display: 'flex', gap: 10 }}>
-              {status.running ? (
-                <button
-                  onClick={handleStopBot}
-                  style={{
-                    background: 'rgba(239, 68, 68, 0.2)',
-                    color: 'var(--color-destructive)',
-                    border: '1px solid rgba(239, 68, 68, 0.4)',
-                    padding: '8px 16px',
-                    borderRadius: 8,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Dừng Bot
-                </button>
-              ) : (
-                <button
-                  onClick={handleStartBot}
-                  style={{
-                    background: 'var(--color-accent)',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '8px 16px',
-                    borderRadius: 8,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Khởi Động Bot
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Config & Console Grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 24 }}>
-            {/* Config Form */}
-            <div style={{
-              background: 'var(--color-card)',
-              backdropFilter: 'blur(16px)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 12,
-              padding: 20,
-              boxShadow: 'var(--shadow-md)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16
-            }}>
-              <h4 style={{ fontSize: 14, fontWeight: 700, margin: 0, color: '#fff' }}>Cài Đặt Kết Nối</h4>
-
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
-                  Telegram Bot Token (từ @BotFather):
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type={showToken ? 'text' : 'password'}
-                    value={config.token}
-                    onChange={(e) => setConfig(prev => ({ ...prev, token: e.target.value }))}
-                    placeholder="VD: 7891234567:AAFlbW_..."
-                    style={{
-                      width: '100%',
-                      background: 'rgba(0, 0, 0, 0.25)',
-                      border: '1px solid var(--color-border)',
-                      borderRadius: 8,
-                      padding: '10px 40px 10px 14px',
-                      color: '#fff',
-                      fontSize: 13,
-                      fontFamily: 'JetBrains Mono',
-                      outline: 'none'
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowToken(!showToken)}
-                    style={{
-                      position: 'absolute',
-                      right: 10,
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'none',
-                      border: 'none',
-                      color: 'var(--text-dim)',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <Icon name={showToken ? 'eyeOff' : 'eye'} size={16} />
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
-                  Admin Telegram Chat IDs (phân cách bằng dấu phẩy):
-                </label>
-                <input
-                  type="text"
-                  value={config.admin_ids}
-                  onChange={(e) => setConfig(prev => ({ ...prev, admin_ids: e.target.value }))}
-                  placeholder="VD: 123456789, 987654321"
-                  style={{
-                    width: '100%',
-                    background: 'rgba(0, 0, 0, 0.25)',
-                    border: '1px solid var(--color-border)',
-                    borderRadius: 8,
-                    padding: '10px 14px',
-                    color: '#fff',
-                    fontSize: 13,
-                    fontFamily: 'JetBrains Mono',
-                    outline: 'none'
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
-                <button
-                  type="button"
-                  onClick={handleTest}
-                  disabled={testing}
-                  style={{
-                    flex: 1,
-                    background: 'var(--color-card-subtle)',
-                    border: '1px solid var(--color-border)',
-                    borderRadius: 8,
-                    padding: '10px',
-                    color: '#fff',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {testing ? 'Đang kiểm tra...' : 'Kiểm tra Token'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={saving}
-                  style={{
-                    flex: 1,
-                    background: 'var(--color-primary)',
-                    border: 'none',
-                    borderRadius: 8,
-                    padding: '10px',
-                    color: '#fff',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {saving ? 'Đang lưu...' : 'Lưu cấu hình'}
-                </button>
-              </div>
-            </div>
-
-            {/* Live Logs Terminal */}
-            <div style={{
-              background: '#04070d',
-              border: '1px solid var(--color-border)',
-              borderRadius: 12,
-              padding: 16,
-              boxShadow: 'var(--shadow-md)',
-              display: 'flex',
-              flexDirection: 'column',
-              height: 320
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, borderBottom: '1px solid rgba(255, 255, 255, 0.06)', paddingBottom: 8 }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                  Live Bot Console Output
-                </span>
-                <button
-                  onClick={onRefreshLogs}
-                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 11, cursor: 'pointer' }}
-                >
-                  Làm mới Log
-                </button>
-              </div>
-
-              <div style={{ flex: 1, overflowY: 'auto', fontFamily: 'JetBrains Mono', fontSize: 12, lineHeight: 1.6 }}>
-                {logs.length === 0 ? (
-                  <div style={{ color: 'var(--text-dim)', fontStyle: 'italic' }}>Chưa có nhật ký hoạt động nào...</div>
-                ) : (
-                  logs.map((log, idx) => {
-                    const color = log.type === 'error' ? 'var(--color-destructive)' : 
-                                  log.type === 'success' ? 'var(--color-accent)' : 'var(--text-muted)';
-                    return (
-                      <div key={idx} style={{ display: 'flex', gap: 10 }}>
-                        <span style={{ color: 'var(--text-dim)' }}>[{log.time}]</span>
-                        <span style={{ color }}>{log.text}</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowF12Guide(!showF12Guide)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: 'var(--text-muted)',
+                            fontSize: 12,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 4
+                          }}
+                        >
+                          <Icon name="info" size={14} />
+                          <span>{showF12Guide ? 'Ẩn hướng dẫn' : 'Cách lấy Cookie'}</span>
+                        </button>
                       </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
 
-    // --- 6. Tab API Hub ---
-    function TabApiHub({ configSummary, addToast }) {
-      const [curlTab, setCurlTab] = useState('stock');
-      const secret = configSummary ? configSummary.secret_key : '6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72';
-      const baseUrl = window.location.origin.replace(':8081', ':8080');
+                      <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>
+                        Hệ thống tự động tách Brand ID từ Cookie, quét tổng số ghế tối đa và toàn bộ danh sách thành viên hiện có.
+                      </p>
 
-      const snippets = {
-        stock: `curl -X GET "${baseUrl}/v1/stock/canva_default" \\\n  -H "X-API-Key: ${secret}"`,
-        invite: `curl -X POST "${baseUrl}/v1/invites" \\\n  -H "X-API-Key: ${secret}" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "order_code": "DH_1001",\n    "email": "customer@gmail.com",\n    "pool": "canva_default"\n  }'`,
-        teams: `curl -X GET "${baseUrl}/v1/teams" \\\n  -H "X-API-Key: ${secret}"`,
-        cancel: `curl -X POST "${baseUrl}/v1/invites/DH_1001/cancel" \\\n  -H "X-API-Key: ${secret}"`,
-        reinvite: `curl -X POST "${baseUrl}/v1/invites/DH_1001/reinvite" \\\n  -H "X-API-Key: ${secret}"`
-      };
+                      {/* HƯỚNG DẪN F12 THU GỌN */}
+                      {showF12Guide && (
+                        <div style={{
+                          background: 'var(--bg-surface-subtle)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-md)',
+                          padding: 12,
+                          marginBottom: 16,
+                          fontSize: 12,
+                          color: 'var(--text-muted)',
+                          lineHeight: 1.6
+                        }}>
+                          <div><strong>Bước 1:</strong> Mở Canva trên trình duyệt (tài khoản Chủ/Admin team).</div>
+                          <div><strong>Bước 2:</strong> Bấm F12 → chọn tab <code>Network</code> → tải lại trang (F5).</div>
+                          <div><strong>Bước 3:</strong> Bấm vào request bất kỳ của canva.com → copy dòng <code>Cookie</code> trong Headers rồi dán vào ô bên dưới.</div>
+                        </div>
+                      )}
 
-      const copyToClipboard = (text) => {
-        navigator.clipboard.writeText(text);
-        addToast('Đã sao chép vào bộ nhớ tạm!', 'success');
-      };
+                      <form onSubmit={handleImportCookie} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                            Mã Brand ID (Tùy chọn — để trống sẽ tự động lấy từ Cookie):
+                          </label>
+                          <input
+                            type="text"
+                            value={brandIdInput}
+                            onChange={(e) => setBrandIdInput(e.target.value)}
+                            placeholder="VD: BAHYANr--xI hoặc để trống"
+                            style={{
+                              width: '100%',
+                              background: 'var(--bg-surface-subtle)',
+                              border: '1px solid var(--color-border)',
+                              borderRadius: 'var(--radius-sm)',
+                              padding: '8px 12px',
+                              color: '#fff',
+                              fontSize: 13,
+                              fontFamily: 'JetBrains Mono',
+                              outline: 'none'
+                            }}
+                          />
+                        </div>
 
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-          {/* Credentials Card */}
-          <div style={{
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: 20,
-            boxShadow: 'var(--shadow-md)',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-            gap: 20
-          }}>
-            <div>
-              <div style={{ fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 }}>API BASE URL (PORT 8080)</div>
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', fontFamily: 'JetBrains Mono', marginTop: 4 }}>
-                {baseUrl}/v1
-              </div>
-            </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                            Raw Cookie (Dán nguyên chuỗi Cookie từ F12 vào đây):
+                          </label>
+                          <textarea
+                            rows="5"
+                            value={cookieInput}
+                            onChange={(e) => setCookieInput(e.target.value)}
+                            placeholder="CAZ=...; __cuid=...; CB=...;"
+                            style={{
+                              width: '100%',
+                              background: 'var(--bg-surface-subtle)',
+                              border: '1px solid var(--color-border)',
+                              borderRadius: 'var(--radius-sm)',
+                              padding: '10px 12px',
+                              color: '#fff',
+                              fontSize: 12,
+                              fontFamily: 'JetBrains Mono',
+                              outline: 'none',
+                              resize: 'vertical'
+                            }}
+                          />
+                        </div>
 
-            <div>
-              <div style={{ fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 }}>SECRET KEY (HEADER X-API-Key)</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                <span style={{ fontSize: 13, fontFamily: 'JetBrains Mono', color: 'var(--color-secondary)' }}>
-                  {secret.slice(0, 18)}...{secret.slice(-8)}
-                </span>
-                <button
-                  onClick={() => copyToClipboard(secret)}
-                  style={{
-                    background: 'var(--color-card-subtle)',
+                        <button
+                          type="submit"
+                          disabled={cookieLoading}
+                          style={{
+                            background: 'var(--color-primary)',
+                            color: '#fff',
+                            border: 'none',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: '11px',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            cursor: cookieLoading ? 'not-allowed' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 8,
+                            marginTop: 4
+                          }}
+                        >
+                          <Icon name="shield" size={16} />
+                          <span>{cookieLoading ? 'Đang phân tích Cookie & Quét Team...' : 'Nạp Cookie & Quét Team Ngay'}</span>
+                        </button>
+                      </form>
+                    </div>
+
+                    {/* BANNER KẾT QUẢ NẠP */}
+                    {cookieResult && (
+                      <div style={{
+                        marginTop: 14,
+                        padding: '10px 14px',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        background: cookieResult.success ? 'var(--color-success-light)' : 'var(--color-danger-light)',
+                        color: cookieResult.success ? 'var(--color-success)' : 'var(--color-danger)',
+                        border: `1px solid ${cookieResult.success ? 'var(--color-success)' : 'var(--color-danger)'}40`
+                      }}>
+                        {cookieResult.message}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* KHỐI 2: GỬI LỜI MỜI CANVA (TẠO ĐƠN HÀNG) */}
+                  <div style={{
+                    background: 'var(--bg-surface)',
                     border: '1px solid var(--color-border)',
-                    borderRadius: 6,
-                    padding: '4px 8px',
-                    color: 'var(--text-muted)',
-                    cursor: 'pointer'
-                  }}
-                  title="Sao chép toàn bộ Key"
-                >
-                  <Icon name="copy" size={14} />
-                </button>
-              </div>
-            </div>
-          </div>
+                    borderRadius: 'var(--radius-lg)',
+                    padding: 22,
+                    boxShadow: 'var(--shadow-md)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between'
+                  }}>
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: '50%',
+                            background: 'var(--color-success-light)',
+                            color: 'var(--color-success)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: 13
+                          }}>2</span>
+                          <h2 style={{ fontSize: 16, fontWeight: 700, color: '#fff', margin: 0 }}>
+                            Gửi Lời Mời Canva (Tạo Đơn Hàng)
+                          </h2>
+                        </div>
 
-          {/* Interactive cURL Snippets */}
-          <div style={{
-            background: 'var(--color-card)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 12,
-            padding: 20,
-            boxShadow: 'var(--shadow-md)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {[
-                  { id: 'stock', label: '1. Kiểm tra tồn kho' },
-                  { id: 'invite', label: '2. Gửi lời mời' },
-                  { id: 'teams', label: '3. Danh sách team' },
-                  { id: 'cancel', label: '4. Hủy ghế' },
-                  { id: 'reinvite', label: '5. Gửi lại lời mời' }
-                ].map(tab => (
+                        <button
+                          type="button"
+                          onClick={() => setOrderCode(generateOrderCode())}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: 'var(--text-muted)',
+                            fontSize: 12,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 4
+                          }}
+                        >
+                          <Icon name="refresh" size={12} />
+                          <span>Tạo mã mới</span>
+                        </button>
+                      </div>
+
+                      <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>
+                        Tiếp nhận đơn khách, tự động gán vào Team còn ghế trống và kích hoạt hệ thống gửi lời mời Canva ngay lập tức.
+                      </p>
+
+                      <form onSubmit={handleSendInvite} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                            Mã đơn hàng (Order Code):
+                          </label>
+                          <input
+                            type="text"
+                            value={orderCode}
+                            onChange={(e) => setOrderCode(e.target.value)}
+                            placeholder="VD: DH_TEST_01"
+                            style={{
+                              width: '100%',
+                              background: 'var(--bg-surface-subtle)',
+                              border: '1px solid var(--color-border)',
+                              borderRadius: 'var(--radius-sm)',
+                              padding: '8px 12px',
+                              color: '#fff',
+                              fontSize: 13,
+                              fontFamily: 'JetBrains Mono',
+                              outline: 'none'
+                            }}
+                          />
+                        </div>
+
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                            Email tài khoản Canva của khách hàng:
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            value={customerEmail}
+                            onChange={(e) => setCustomerEmail(e.target.value)}
+                            placeholder="VD: khachhang99@gmail.com"
+                            style={{
+                              width: '100%',
+                              background: 'var(--bg-surface-subtle)',
+                              border: '1px solid var(--color-border)',
+                              borderRadius: 'var(--radius-sm)',
+                              padding: '10px 12px',
+                              color: '#fff',
+                              fontSize: 13,
+                              outline: 'none'
+                            }}
+                          />
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 12 }}>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ display: 'block', fontSize: 11, color: 'var(--text-dim)', marginBottom: 4 }}>
+                              Pool chỉ định:
+                            </label>
+                            <input
+                              type="text"
+                              disabled
+                              value="canva_default (Tự động)"
+                              style={{
+                                width: '100%',
+                                background: 'rgba(0,0,0,0.2)',
+                                border: '1px solid var(--color-border)',
+                                borderRadius: 'var(--radius-sm)',
+                                padding: '6px 10px',
+                                color: 'var(--text-dim)',
+                                fontSize: 12
+                              }}
+                            />
+                          </div>
+
+                          <div style={{ width: 100 }}>
+                            <label style={{ display: 'block', fontSize: 11, color: 'var(--text-dim)', marginBottom: 4 }}>
+                              Lần thử:
+                            </label>
+                            <input
+                              type="number"
+                              disabled
+                              value="1"
+                              style={{
+                                width: '100%',
+                                background: 'rgba(0,0,0,0.2)',
+                                border: '1px solid var(--color-border)',
+                                borderRadius: 'var(--radius-sm)',
+                                padding: '6px 10px',
+                                color: 'var(--text-dim)',
+                                fontSize: 12,
+                                textAlign: 'center'
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={inviteLoading}
+                          style={{
+                            background: 'var(--color-success)',
+                            color: '#fff',
+                            border: 'none',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: '11px',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            cursor: inviteLoading ? 'not-allowed' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 8,
+                            marginTop: 4
+                          }}
+                        >
+                          <Icon name="send" size={16} />
+                          <span>{inviteLoading ? 'Đang giữ ghế & Gửi thư mời Canva...' : 'Gửi Lời Mời Canva Ngay'}</span>
+                        </button>
+                      </form>
+                    </div>
+
+                    {/* BANNER KẾT QUẢ GỬI */}
+                    {inviteResult && (
+                      <div style={{
+                        marginTop: 14,
+                        padding: '10px 14px',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        background: inviteResult.success ? 'var(--color-success-light)' : 'var(--color-danger-light)',
+                        color: inviteResult.success ? 'var(--color-success)' : 'var(--color-danger)',
+                        border: `1px solid ${inviteResult.success ? 'var(--color-success)' : 'var(--color-danger)'}40`
+                      }}>
+                        {inviteResult.message}
+                      </div>
+                    )}
+                  </div>
+
+                </div>
+
+                {/* KHỐI 3: QUẢN LÝ ĐƠN HÀNG & TRẠNG THÁI LỜI MỜI */}
+                <div style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-lg)',
+                  padding: 22,
+                  boxShadow: 'var(--shadow-md)'
+                }}>
+                  <div style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    marginBottom: 16
+                  }}>
+                    <div>
+                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#fff', margin: 0 }}>
+                        Quản Lý Đơn Hàng & Khách Mua (Invites)
+                      </h3>
+                      <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '2px 0 0' }}>
+                        Theo dõi trạng thái khách đã nhận được thư mời hay đã tham gia vào Team thành công
+                      </p>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ position: 'relative', width: 280 }}>
+                        <span style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }}>
+                          <Icon name="search" size={14} />
+                        </span>
+                        <input
+                          type="text"
+                          value={inviteSearch}
+                          onChange={(e) => setInviteSearch(e.target.value)}
+                          placeholder="Tìm theo mã đơn hoặc email..."
+                          style={{
+                            width: '100%',
+                            background: 'var(--bg-surface-subtle)',
+                            border: '1px solid var(--color-border)',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: '7px 10px 7px 32px',
+                            color: '#fff',
+                            fontSize: 12,
+                            outline: 'none'
+                          }}
+                        />
+                      </div>
+
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        style={{
+                          background: 'var(--bg-surface-subtle)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-sm)',
+                          padding: '7px 12px',
+                          color: '#fff',
+                          fontSize: 12,
+                          outline: 'none',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <option value="ALL">Tất cả trạng thái</option>
+                        <option value="invited">Đã gửi thư (invited)</option>
+                        <option value="joined">Đã tham gia (joined)</option>
+                        <option value="failed">Lỗi (failed)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* BẢNG ĐƠN HÀNG */}
+                  <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'var(--bg-surface-subtle)', borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
+                          <th style={{ padding: '10px 14px' }}>MÃ ĐƠN HÀNG</th>
+                          <th style={{ padding: '10px 14px' }}>EMAIL KHÁCH HÀNG</th>
+                          <th style={{ padding: '10px 14px' }}>PHÂN BỔ TEAM</th>
+                          <th style={{ padding: '10px 14px' }}>TRẠNG THÁI</th>
+                          <th style={{ padding: '10px 14px' }}>LẦN THỬ</th>
+                          <th style={{ padding: '10px 14px', textAlign: 'right' }}>THAO TÁC</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredInvites.length === 0 ? (
+                          <tr>
+                            <td colSpan="6" style={{ padding: 32, textAlign: 'center', color: 'var(--text-dim)' }}>
+                              Chưa có đơn hàng nào khớp với tìm kiếm.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredInvites.map(inv => {
+                            const isJoined = inv.status === 'joined';
+                            return (
+                              <tr key={inv.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                                <td style={{ padding: '12px 14px', fontWeight: 600, fontFamily: 'JetBrains Mono', color: '#fff' }}>
+                                  {inv.order_code}
+                                </td>
+                                <td style={{ padding: '12px 14px', color: 'var(--text-main)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
+                                  {inv.email_masked}
+                                </td>
+                                <td style={{ padding: '12px 14px', color: 'var(--text-muted)' }}>
+                                  Team #{inv.team_id || 'Auto'} ({inv.pool})
+                                </td>
+                                <td style={{ padding: '12px 14px' }}>
+                                  <span style={{
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    padding: '3px 8px',
+                                    borderRadius: 12,
+                                    background: isJoined ? 'var(--color-success-light)' : inv.status === 'invited' ? 'var(--color-primary-light)' : 'var(--color-danger-light)',
+                                    color: isJoined ? 'var(--color-success)' : inv.status === 'invited' ? 'var(--color-primary)' : 'var(--color-danger)'
+                                  }}>
+                                    {isJoined ? 'ĐÃ VÀO (JOINED)' : inv.status === 'invited' ? 'ĐÃ GỬI THƯ (INVITED)' : inv.status.toUpperCase()}
+                                  </span>
+                                </td>
+                                <td style={{ padding: '12px 14px', color: 'var(--text-dim)', fontSize: 12 }}>
+                                  {inv.attempt}/3
+                                </td>
+                                <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                                  {!isJoined && (
+                                    <button
+                                      onClick={() => handleResolveOrder(inv.order_code)}
+                                      style={{
+                                        background: 'var(--color-success-light)',
+                                        color: 'var(--color-success)',
+                                        border: '1px solid rgba(16, 185, 129, 0.3)',
+                                        padding: '4px 10px',
+                                        borderRadius: 'var(--radius-sm)',
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        marginRight: 6
+                                      }}
+                                    >
+                                      ✓ Xác nhận Đã vào
+                                    </button>
+                                  )}
+                                  <button
+                                    onClick={() => handleReinvite(inv.order_code)}
+                                    style={{
+                                      background: 'var(--bg-surface-elevated)',
+                                      color: 'var(--text-muted)',
+                                      border: '1px solid var(--color-border)',
+                                      padding: '4px 10px',
+                                      borderRadius: 'var(--radius-sm)',
+                                      fontSize: 11,
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    Gửi lại
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+              </div>
+            )}
+
+            {/* TAB 2: QUẢN LÝ CÁC TEAM CANVA (TEAMS HUB) */}
+            {currentTab === 'teams' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <h2 style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: 0 }}>Danh Sách Các Team Đang Chạy</h2>
+                    <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '4px 0 0' }}>Theo dõi sức chứa, tỷ lệ lấp đầy ghế và quản lý thành viên từng team</p>
+                  </div>
+
                   <button
-                    key={tab.id}
-                    onClick={() => setCurlTab(tab.id)}
+                    onClick={() => setCurrentTab('ops')}
                     style={{
-                      background: curlTab === tab.id ? 'var(--color-primary)' : 'rgba(255, 255, 255, 0.05)',
-                      border: 'none',
-                      borderRadius: 6,
-                      padding: '6px 12px',
+                      background: 'var(--color-primary)',
                       color: '#fff',
+                      border: 'none',
+                      padding: '8px 16px',
+                      borderRadius: 'var(--radius-sm)',
                       fontSize: 12,
                       fontWeight: 600,
                       cursor: 'pointer'
                     }}
                   >
-                    {tab.label}
+                    + Nạp thêm Team mới
                   </button>
-                ))}
-              </div>
-
-              <button
-                onClick={() => copyToClipboard(snippets[curlTab])}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  background: 'var(--color-card-subtle)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 6,
-                  padding: '6px 12px',
-                  color: '#fff',
-                  fontSize: 12,
-                  cursor: 'pointer'
-                }}
-              >
-                <Icon name="copy" size={14} />
-                <span>Sao chép cURL</span>
-              </button>
-            </div>
-
-            <pre style={{
-              background: '#04070d',
-              border: '1px solid var(--color-border)',
-              borderRadius: 8,
-              padding: 16,
-              color: '#38bdf8',
-              fontSize: 13,
-              overflowX: 'auto',
-              lineHeight: 1.6
-            }}>
-              {snippets[curlTab]}
-            </pre>
-          </div>
-        </div>
-      );
-    }
-
-    // --- 7. Modal Member Roster ---
-    function RosterModal({ modalState, onClose, onRemove }) {
-      const { team, members, loading, search } = modalState;
-      const [filter, setFilter] = useState('');
-
-      const filteredMembers = useMemo(() => {
-        return members.filter(m => {
-          return (m.email || '').toLowerCase().includes(filter.toLowerCase()) ||
-                 (m.display_name || '').toLowerCase().includes(filter.toLowerCase()) ||
-                 (m.user_id || '').toLowerCase().includes(filter.toLowerCase());
-        });
-      }, [members, filter]);
-
-      return (
-        <div 
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.75)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 20
-          }}
-          onClick={onClose}
-        >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: 820,
-              background: '#0c1220',
-              border: '1px solid var(--color-border)',
-              borderRadius: 14,
-              boxShadow: 'var(--shadow-modal)',
-              display: 'flex',
-              flexDirection: 'column',
-              maxHeight: '85vh',
-              overflow: 'hidden'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div style={{
-              padding: '18px 24px',
-              borderBottom: '1px solid var(--color-border)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center'
-            }}>
-              <div>
-                <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#fff' }}>
-                  Danh Sách Thành Viên — {team ? team.team_name : 'Canva Team'}
-                </h3>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Tổng số: {members.length} thành viên • Còn trống: {team ? team.free_seats : 0} ghế
                 </div>
-              </div>
 
-              <button
-                onClick={onClose}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer'
-                }}
-                aria-label="Đóng"
-              >
-                <Icon name="x" size={20} />
-              </button>
-            </div>
-
-            {/* Modal Filter */}
-            <div style={{ padding: '12px 24px', borderBottom: '1px solid var(--color-border)', background: 'rgba(0, 0, 0, 0.2)' }}>
-              <input
-                type="text"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Lọc thành viên theo email, tên hoặc User ID..."
-                style={{
-                  width: '100%',
-                  background: 'rgba(255, 255, 255, 0.05)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 8,
-                  padding: '8px 12px',
-                  color: '#fff',
-                  fontSize: 13,
-                  outline: 'none'
-                }}
-              />
-            </div>
-
-            {/* Modal Body Table */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '12px 24px' }}>
-              {loading ? (
-                <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)' }}>
-                  Đang tải danh sách thành viên từ máy chủ...
-                </div>
-              ) : filteredMembers.length === 0 ? (
-                <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)' }}>
-                  Không tìm thấy thành viên nào.
-                </div>
-              ) : (
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
-                      <th style={{ padding: '10px 8px' }}>THÀNH VIÊN</th>
-                      <th style={{ padding: '10px 8px' }}>EMAIL</th>
-                      <th style={{ padding: '10px 8px' }}>VAI TRÒ</th>
-                      <th style={{ padding: '10px 8px' }}>NGÀY THAM GIA</th>
-                      <th style={{ padding: '10px 8px', textAlign: 'right' }}>THAO TÁC</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredMembers.map((m, idx) => {
-                      const isOwner = m.role === 'OWNER' || m.role === 'ADMIN';
-                      return (
-                        <tr key={idx} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.04)' }}>
-                          <td style={{ padding: '10px 8px', fontWeight: 600, color: '#fff' }}>
-                            {m.display_name || m.user_id || 'Thành viên'}
-                          </td>
-                          <td style={{ padding: '10px 8px', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>
-                            {m.email}
-                          </td>
-                          <td style={{ padding: '10px 8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
+                  {teams.map(t => {
+                    const used = (t.capacity_detected || 0) - (t.free_seats || 0);
+                    const pct = t.capacity_detected > 0 ? Math.round((used / t.capacity_detected) * 100) : 0;
+                    return (
+                      <div
+                        key={t.id}
+                        style={{
+                          background: 'var(--bg-surface)',
+                          border: t.ops_paused ? '1px solid var(--color-danger)' : '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-lg)',
+                          padding: 18,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          gap: 14,
+                          boxShadow: 'var(--shadow-md)'
+                        }}
+                      >
+                        <div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                            <div>
+                              <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0 }}>{t.team_name}</h3>
+                              <div style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono', marginTop: 2 }}>
+                                Brand: {t.external_team_id || 'Chưa nhận diện'}
+                              </div>
+                            </div>
                             <span style={{
                               fontSize: 10,
                               fontWeight: 700,
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              background: isOwner ? 'rgba(99, 102, 241, 0.2)' : 'rgba(255, 255, 255, 0.08)',
-                              color: isOwner ? 'var(--color-secondary)' : 'var(--text-muted)'
+                              padding: '2px 8px',
+                              borderRadius: 12,
+                              background: t.ops_paused ? 'var(--color-danger-light)' : 'var(--color-success-light)',
+                              color: t.ops_paused ? 'var(--color-danger)' : 'var(--color-success)'
                             }}>
-                              {m.role || 'MEMBER'}
+                              {t.ops_paused ? 'ĐANG TẠM DỪNG' : 'ĐANG HOẠT ĐỘNG'}
                             </span>
-                          </td>
-                          <td style={{ padding: '10px 8px', color: 'var(--text-dim)', fontSize: 12 }}>
-                            {m.joined_at ? m.joined_at.slice(0, 10) : 'Trước đó'}
-                          </td>
-                          <td style={{ padding: '10px 8px', textAlign: 'right' }}>
-                            {!isOwner && (
-                              <button
-                                onClick={() => onRemove(m.email)}
-                                style={{
-                                  background: 'rgba(239, 68, 68, 0.15)',
-                                  color: 'var(--color-destructive)',
-                                  border: '1px solid rgba(239, 68, 68, 0.3)',
-                                  padding: '4px 8px',
-                                  borderRadius: 6,
-                                  fontSize: 11,
-                                  cursor: 'pointer',
-                                  fontWeight: 600
-                                }}
-                              >
-                                Thu hồi ghế
-                              </button>
-                            )}
-                          </td>
+                          </div>
+
+                          {/* Progress */}
+                          <div style={{ marginTop: 14 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                              <span>Tỷ lệ lấp đầy ({pct}%)</span>
+                              <span><strong>{used}</strong> / {t.capacity_detected} ghế</span>
+                            </div>
+                            <div style={{ width: '100%', height: 6, background: 'rgba(255,255,255,0.08)', borderRadius: 3, overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: pct > 85 ? 'var(--color-danger)' : 'var(--color-success)' }}></div>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginTop: 12 }}>
+                            <span style={{ color: 'var(--text-dim)' }}>Pool: {t.pool}</span>
+                            <span style={{ color: 'var(--color-success)', fontWeight: 700 }}>Còn trống {t.free_seats} ghế</span>
+                          </div>
+                        </div>
+
+                        {/* Actions */}
+                        <div style={{ display: 'flex', gap: 8, paddingTop: 12, borderTop: '1px solid var(--color-border)' }}>
+                          <button
+                            onClick={() => openRoster(t)}
+                            style={{
+                              flex: 1,
+                              background: 'var(--color-primary-light)',
+                              color: '#818cf8',
+                              border: '1px solid rgba(99, 102, 241, 0.3)',
+                              padding: '7px 10px',
+                              borderRadius: 'var(--radius-sm)',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Xem Member
+                          </button>
+
+                          <button
+                            onClick={async () => {
+                              addToast('Đang quét lại thành viên từ Canva...', 'info');
+                              const r = await fetch(`/admin/teams/${t.id}/scan`, { method: 'POST' }).then(res => res.json());
+                              if (r.status === 'ok') {
+                                addToast(`Quét xong! Còn trống ${r.free_seats} ghế`, 'success');
+                                loadData(true);
+                              }
+                            }}
+                            style={{
+                              background: 'var(--bg-surface-elevated)',
+                              color: 'var(--text-muted)',
+                              border: '1px solid var(--color-border)',
+                              padding: '7px 10px',
+                              borderRadius: 'var(--radius-sm)',
+                              fontSize: 12,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Quét lại
+                          </button>
+
+                          <button
+                            onClick={async () => {
+                              const next = !t.ops_paused;
+                              await fetch(`/admin/teams/${t.id}/ops-pause`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ ops_paused: next, reason: 'Chỉnh thủ công' })
+                              });
+                              addToast(next ? 'Đã tạm dừng nhận đơn cho Team này' : 'Đã mở lại Team', 'info');
+                              loadData(true);
+                            }}
+                            style={{
+                              background: t.ops_paused ? 'var(--color-success-light)' : 'var(--color-danger-light)',
+                              color: t.ops_paused ? 'var(--color-success)' : 'var(--color-danger)',
+                              border: 'none',
+                              padding: '7px 10px',
+                              borderRadius: 'var(--radius-sm)',
+                              fontSize: 12,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {t.ops_paused ? 'Mở lại' : 'Tạm dừng'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: BOT TELEGRAM */}
+            {currentTab === 'telegram' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-lg)',
+                  padding: 22,
+                  boxShadow: 'var(--shadow-md)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <div style={{ width: 44, height: 44, borderRadius: 10, background: teleStatus.running ? 'var(--color-success-light)' : 'var(--color-danger-light)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Icon name="telegram" size={24} color={teleStatus.running ? 'var(--color-success)' : 'var(--color-danger)'} />
+                    </div>
+                    <div>
+                      <h2 style={{ fontSize: 16, fontWeight: 700, color: '#fff', margin: 0 }}>
+                        Trạng Thái Hoạt Động Bot Telegram
+                      </h2>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {teleStatus.running ? `@${teleStatus.username} đang chạy • Đã xử lý: ${teleStatus.updates_processed} tin nhắn` : 'Bot hiện đang tắt. Nhập token và bấm Khởi động để kích hoạt.'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    {teleStatus.running ? (
+                      <button
+                        onClick={async () => {
+                          await fetch('/admin/telegram/stop', { method: 'POST' });
+                          addToast('Đã dừng Bot Telegram', 'info');
+                          loadTelegram();
+                        }}
+                        style={{
+                          background: 'var(--color-danger-light)',
+                          color: 'var(--color-danger)',
+                          border: '1px solid var(--color-danger)',
+                          padding: '8px 16px',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Dừng Bot
+                      </button>
+                    ) : (
+                      <button
+                        onClick={async () => {
+                          const res = await fetch('/admin/telegram/start', { method: 'POST' }).then(r => r.json());
+                          if (res.status === 'ok') {
+                            addToast(`Đã khởi động Bot: @${res.bot.username}`, 'success');
+                            loadTelegram();
+                          } else {
+                            addToast('Lỗi: ' + res.error, 'error');
+                          }
+                        }}
+                        style={{
+                          background: 'var(--color-success)',
+                          color: '#fff',
+                          border: 'none',
+                          padding: '8px 16px',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Khởi Động Bot
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 20 }}>
+                  {/* FORM CẤU HÌNH BOT */}
+                  <div style={{
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-lg)',
+                    padding: 22,
+                    boxShadow: 'var(--shadow-md)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 14
+                  }}>
+                    <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0 }}>Cấu Hình Token & Quản Trị Viên</h3>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                        Bot Token (tạo từ @BotFather trên Telegram):
+                      </label>
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          type={showToken ? 'text' : 'password'}
+                          value={teleConfig.bot_token}
+                          onChange={(e) => setTeleConfig(prev => ({ ...prev, bot_token: e.target.value }))}
+                          placeholder="VD: 123456789:ABCdefGHIjkl..."
+                          style={{
+                            width: '100%',
+                            background: 'var(--bg-surface-subtle)',
+                            border: '1px solid var(--color-border)',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: '8px 36px 8px 12px',
+                            color: '#fff',
+                            fontSize: 13,
+                            fontFamily: 'JetBrains Mono',
+                            outline: 'none'
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowToken(!showToken)}
+                          style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer' }}
+                        >
+                          <Icon name={showToken ? 'eyeOff' : 'eye'} size={16} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
+                        Admin Telegram Chat IDs (phân cách bằng dấu phẩy):
+                      </label>
+                      <input
+                        type="text"
+                        value={teleConfig.admin_ids}
+                        onChange={(e) => setTeleConfig(prev => ({ ...prev, admin_ids: e.target.value }))}
+                        placeholder="VD: 123456789, 987654321"
+                        style={{
+                          width: '100%',
+                          background: 'var(--bg-surface-subtle)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-sm)',
+                          padding: '8px 12px',
+                          color: '#fff',
+                          fontSize: 13,
+                          fontFamily: 'JetBrains Mono',
+                          outline: 'none'
+                        }}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!teleConfig.bot_token.trim()) return addToast('Vui lòng nhập Token!', 'error');
+                          const res = await fetch('/admin/telegram/test', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ token: teleConfig.bot_token.trim() })
+                          }).then(r => r.json());
+                          if (res.success) {
+                            addToast(`Kết nối OK: @${res.bot.username}`, 'success');
+                          } else {
+                            addToast('Lỗi: ' + res.error, 'error');
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          background: 'var(--bg-surface-elevated)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-sm)',
+                          padding: '9px',
+                          color: '#fff',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Kiểm Tra Token (getMe)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await fetch('/admin/telegram/config', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              bot_token: teleConfig.bot_token.trim(),
+                              admin_ids: teleConfig.admin_ids.trim(),
+                              auto_start: teleConfig.auto_start ? 1 : 0
+                            })
+                          });
+                          addToast('Đã lưu cấu hình Bot!', 'success');
+                          loadTelegram();
+                        }}
+                        style={{
+                          flex: 1,
+                          background: 'var(--color-primary)',
+                          border: 'none',
+                          borderRadius: 'var(--radius-sm)',
+                          padding: '9px',
+                          color: '#fff',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Lưu Cấu Hình
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* NHẬT KÝ BOT LIVE */}
+                  <div style={{
+                    background: '#04070d',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-lg)',
+                    padding: 18,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    height: 300
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: 6 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-dim)' }}>NHẬT KÝ HOẠT ĐỘNG BOT (CONSOLE)</span>
+                      <button onClick={loadTelegram} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 11, cursor: 'pointer' }}>Làm mới</button>
+                    </div>
+
+                    <div style={{ flex: 1, overflowY: 'auto', fontFamily: 'JetBrains Mono', fontSize: 12, lineHeight: 1.6 }}>
+                      {teleLogs.length === 0 ? (
+                        <div style={{ color: 'var(--text-dim)', fontStyle: 'italic' }}>Chưa có bản ghi nào...</div>
+                      ) : (
+                        teleLogs.map((l, i) => (
+                          <div key={i} style={{ display: 'flex', gap: 8 }}>
+                            <span style={{ color: 'var(--text-dim)' }}>[{l.time}]</span>
+                            <span style={{ color: l.type === 'error' ? 'var(--color-danger)' : l.type === 'success' ? 'var(--color-success)' : 'var(--text-muted)' }}>{l.text}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: KẾT NỐI API */}
+            {currentTab === 'api' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-lg)',
+                  padding: 22,
+                  boxShadow: 'var(--shadow-md)',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+                  gap: 20
+                }}>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 }}>API BASE URL (PORT 8080)</div>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', fontFamily: 'JetBrains Mono', marginTop: 4 }}>
+                      {window.location.origin.replace(':8081', ':8080')}/v1
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 }}>SECRET KEY (HEADER X-API-Key)</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                      <span style={{ fontSize: 13, fontFamily: 'JetBrains Mono', color: '#818cf8' }}>
+                        {configSummary ? configSummary.secret_key.slice(0, 20) : '6cd0cfb00a79bb6...'}...
+                      </span>
+                      <button
+                        onClick={() => {
+                          const s = configSummary ? configSummary.secret_key : '';
+                          navigator.clipboard.writeText(s);
+                          addToast('Đã copy API Key!', 'success');
+                        }}
+                        style={{
+                          background: 'var(--bg-surface-elevated)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-sm)',
+                          padding: '4px 8px',
+                          color: 'var(--text-muted)',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <Icon name="copy" size={14} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-lg)',
+                  padding: 22,
+                  boxShadow: 'var(--shadow-md)'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                    <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0 }}>Lệnh cURL Mẫu Để Tích Hợp Web Bán Hàng</h3>
+                    <a href="/docs" target="_blank" rel="noreferrer" style={{ fontSize: 12, color: 'var(--color-primary)', fontWeight: 600 }}>
+                      Mở Swagger Docs API →
+                    </a>
+                  </div>
+
+                  <pre style={{
+                    background: '#04070d',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: 16,
+                    color: '#38bdf8',
+                    fontSize: 12,
+                    overflowX: 'auto',
+                    lineHeight: 1.6
+                  }}>
+{`# 1. Gửi Lời Mời Canva Cho Khách:
+curl -X POST "${window.location.origin.replace(':8081', ':8080')}/v1/invites" \\
+  -H "X-API-Key: ${configSummary ? configSummary.secret_key : 'YOUR_SECRET_KEY'}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "order_code": "DH_1001",
+    "email": "khachhang@gmail.com",
+    "pool": "canva_default"
+  }'
+
+# 2. Kiểm Tra Tồn Kho Ghế:
+curl -X GET "${window.location.origin.replace(':8081', ':8080')}/v1/stock/canva_default" \\
+  -H "X-API-Key: ${configSummary ? configSummary.secret_key : 'YOUR_SECRET_KEY'}"`}
+                  </pre>
+                </div>
+              </div>
+            )}
+
+          </main>
+
+          {/* MODAL XEM ROSTER THÀNH VIÊN */}
+          {rosterModal.open && (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(0,0,0,0.75)',
+                backdropFilter: 'blur(6px)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 1000,
+                padding: 20
+              }}
+              onClick={() => setRosterModal(prev => ({ ...prev, open: false }))}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  maxWidth: 780,
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-lg)',
+                  boxShadow: 'var(--shadow-lg)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  maxHeight: '80vh',
+                  overflow: 'hidden'
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div style={{
+                  padding: '16px 20px',
+                  borderBottom: '1px solid var(--color-border)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center'
+                }}>
+                  <div>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#fff' }}>
+                      Danh Sách Thành Viên — {rosterModal.team ? rosterModal.team.team_name : 'Canva Team'}
+                    </h3>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      Tổng: {rosterModal.members.length} người • Còn trống: {rosterModal.team ? rosterModal.team.free_seats : 0} ghế
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => setRosterModal(prev => ({ ...prev, open: false }))}
+                    style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+                  >
+                    <Icon name="x" size={20} />
+                  </button>
+                </div>
+
+                <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
+                  {rosterModal.loading ? (
+                    <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-dim)' }}>Đang tải danh sách...</div>
+                  ) : rosterModal.members.length === 0 ? (
+                    <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-dim)' }}>Team chưa có thành viên nào.</div>
+                  ) : (
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
+                          <th style={{ padding: '8px' }}>TÊN</th>
+                          <th style={{ padding: '8px' }}>EMAIL</th>
+                          <th style={{ padding: '8px' }}>VAI TRÒ</th>
+                          <th style={{ padding: '8px', textAlign: 'right' }}>THAO TÁC</th>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
+                      </thead>
+                      <tbody>
+                        {rosterModal.members.map((m, idx) => {
+                          const isOwner = m.role === 'OWNER' || m.role === 'ADMIN';
+                          return (
+                            <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                              <td style={{ padding: '10px 8px', fontWeight: 600, color: '#fff' }}>{m.display_name || m.user_id || 'Member'}</td>
+                              <td style={{ padding: '10px 8px', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 12 }}>{m.email}</td>
+                              <td style={{ padding: '10px 8px' }}>
+                                <span style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: '2px 6px',
+                                  borderRadius: 4,
+                                  background: isOwner ? 'var(--color-primary-light)' : 'rgba(255,255,255,0.06)',
+                                  color: isOwner ? '#818cf8' : 'var(--text-dim)'
+                                }}>
+                                  {m.role || 'MEMBER'}
+                                </span>
+                              </td>
+                              <td style={{ padding: '10px 8px', textAlign: 'right' }}>
+                                {!isOwner && (
+                                  <button
+                                    onClick={() => handleRemoveMember(m.email)}
+                                    style={{
+                                      background: 'var(--color-danger-light)',
+                                      color: 'var(--color-danger)',
+                                      border: '1px solid rgba(239, 68, 68, 0.3)',
+                                      padding: '4px 8px',
+                                      borderRadius: 'var(--radius-sm)',
+                                      fontSize: 11,
+                                      cursor: 'pointer',
+                                      fontWeight: 600
+                                    }}
+                                  >
+                                    Thu hồi ghế
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
+          )}
+
         </div>
       );
     }
 
-    // Render React Application
     const container = document.getElementById('root');
     const root = ReactDOM.createRoot(container);
-    root.render(<AdminDashboardApp />);
+    root.render(<CanvaAdminApp />);
   </script>
 </body>
 </html>
