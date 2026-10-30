@@ -23,7 +23,7 @@ services:
       start_period: 25s
 
   # ---------------------------------------------------------------------------
-  # 2. Internal Bot -> Service API (:8080, HMAC authenticated)
+  # 2. Headless Core & Management REST API (:8080, /v1, API Key / Bearer / HMAC)
   #    100% browserless image (~150MB)
   # ---------------------------------------------------------------------------
   canva-api:
@@ -53,37 +53,7 @@ services:
       retries: 3
 
   # ---------------------------------------------------------------------------
-  # 3. Admin UI & Operational Dashboard (:8081)
-  #    100% browserless image (~150MB)
-  # ---------------------------------------------------------------------------
-  canva-admin:
-    build:
-      context: .
-      target: service
-    container_name: vhps-canva-admin
-    restart: unless-stopped
-    env_file:
-      - .env
-    environment:
-      - CANVA_DB_PATH=/app/data/canva_service.db
-      - CANVA_I_TOKEN_URL=${CANVA_I_TOKEN_URL:-http://itoken-server:8787/mint-i}
-    volumes:
-      - ./data:/app/data
-      - ./secrets:/app/secrets
-    ports:
-      - "8081:8081"
-    depends_on:
-      itoken-server:
-        condition: service_healthy
-    command: ["uvicorn", "admin_ui.app:app", "--host", "0.0.0.0", "--port", "8081"]
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/admin"]
-      interval: 20s
-      timeout: 5s
-      retries: 3
-
-  # ---------------------------------------------------------------------------
-  # 4. Background Worker Loop (Order admission, pure-Python invite, reconcile, webhooks)
+  # 3. Background Worker Loop (Order admission, pure-Python invite, reconcile, webhooks)
   #    100% browserless image (~150MB)
   # ---------------------------------------------------------------------------
   canva-worker:

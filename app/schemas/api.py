@@ -1,4 +1,4 @@
-"""Bot -> Service request/response bodies.
+"""Bot & Operational Client -> Service request/response bodies.
 
 Wire contract only. No business logic here.
 """
@@ -34,6 +34,65 @@ class InviteCreateRequest(BaseModel):
     attempt: int = Field(ge=1)
     user_ref: str | None = None
     pool: str
+    run_immediately: bool = False
+
+
+class SessionImportRequest(BaseModel):
+    """POST /v1/sessions/import body."""
+
+    label: str | None = None
+    raw_cookie: str
+    external_team_id: str | None = None
+    owner_email: str | None = None
+    owner_name: str | None = None
+    pool: str = "canva_default"
+    auto_scan: bool = True
+
+
+class OpsPauseRequest(BaseModel):
+    """POST /v1/teams/{team_id}/ops-pause body."""
+
+    ops_paused: bool
+    reason: str | None = None
+
+
+class TeamCreateRequest(BaseModel):
+    """POST /v1/teams body."""
+
+    account_id: int
+    external_team_id: str
+    team_name: str
+    pool: str = "canva_default"
+    capacity_detected: int = 50
+    sheet_enabled: bool = True
+
+
+class DirectTeamInviteRequest(BaseModel):
+    """POST /v1/teams/{team_id}/invite JSON body."""
+
+    email: EmailStr
+    order_code: str | None = None
+    role: str = "B"
+
+
+class ManualResolveRequest(BaseModel):
+    """POST /v1/invites/{order_code}/resolve body."""
+
+    resolution: str  # "joined" | "not_joined_expired"
+    note: str | None = None
+
+
+class DeletePendingRequest(BaseModel):
+    """POST /v1/teams/{team_id}/pending/delete body."""
+
+    email: str
+
+
+class RemoveMemberRequest(BaseModel):
+    """POST /v1/teams/{team_id}/members/remove body."""
+
+    user_id: str | None = None
+    email: str | None = None
 
 
 class InviteCreateResponse(BaseModel):

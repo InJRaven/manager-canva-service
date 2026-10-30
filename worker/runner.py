@@ -1,4 +1,4 @@
-"""Background worker loop runner for vhps-canva-service.
+r"""Background worker loop runner for vhps-canva-service.
 
 Executes in a continuous cycle:
   1. `recover_stale_leases`: recover any crashed `inviting` / `revoking` leases.
@@ -126,4 +126,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

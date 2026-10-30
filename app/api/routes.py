@@ -1,36 +1,56 @@
-"""Bot -> Service internal API routes (:8080, /v1).
+"""Pure Headless Core REST API routes (:8080, /v1).
 
-All routes here sit behind HMAC auth (router-level dependency) and delegate
-to the SQLite-backed service layer (`app.service.stock`, `app.service.invites`,
-`app.service.outbox`).
+All routes here sit behind API-Key / HMAC auth (`require_hmac_auth`) and expose
+the complete contract for satellite repositories (Admin WebUI, Telegram Bot,
+Shop Backend):
+  - Stock & Invites: `/v1/stock`, `/v1/invites`, `/v1/invites/{order_code}`,
+    `/v1/invites/{order_code}/reinvite`, `/v1/invites/{order_code}/cancel`,
+    `/v1/invites/{order_code}/resolve`
+  - Teams & Roster: `/v1/teams`, `/v1/teams/scan-all`, `/v1/teams/{team_id}/scan`,
+    `/v1/teams/{team_id}/roster`, `/v1/teams/{team_id}/ops-pause`,
+    `/v1/teams/{team_id}/invite`, `/v1/teams/{team_id}/members/remove`,
+    `/v1/teams/{team_id}/pending/delete`
+  - Cookie Sessions: `/v1/sessions`, `/v1/sessions/import`,
+    `/v1/sessions/import-form`, `/v1/sessions/{account_id}/pause-all-teams`
+  - Real-time Event Stream: `/v1/events`
 """
 
 from __future__ import annotations
 
+import base64
+import json
 import os
+import random
 import sqlite3
 import tempfile
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request
 from pydantic import ValidationError
 
 from app.api.auth import require_hmac_auth
-from app.db.connection import connect
+from app.db.connection import bump_inventory_revision, connect, write_txn
 from app.db.migrate import apply_schema
 from app.schemas.api import (
     CancelRequest,
+    DeletePendingRequest,
+    DirectTeamInviteRequest,
     EventsQuery,
     InviteCreateRequest,
     InviteCreateResponse,
     InviteDetailResponse,
+    ManualResolveRequest,
+    OpsPauseRequest,
     ReinviteRequest,
+    RemoveMemberRequest,
     ReservationView,
+    SessionImportRequest,
     StockResponse,
+    TeamCreateRequest,
 )
-from app.schemas.events import EventsResponse, HoldState, InviteStatus
+from app.schemas.events import EventsResponse, EventType, HoldState, InviteStatus
 from app.service import invites, outbox, stock
 from app.service.invites import (
     AdmissionError,
@@ -41,6 +61,10 @@ from app.service.invites import (
     OrderClosed,
     PreconditionFailed,
 )
+from app.service.stock import fulfill_hold, release_hold, team_free_seats
+from app.service.teams import _now, _scan_and_cache_team, get_cached_roster, mask_email
+from sheets.cookie_parser import CookieValidationError, parse_canva_cookies
+from sheets.sync import import_account_session
 
 router = APIRouter(dependencies=[Depends(require_hmac_auth)])
 
@@ -85,9 +109,14 @@ async def get_db() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-@router.get("/stock", response_model=StockResponse)
+# =============================================================================
+# B. Stock & Invites (/v1/stock, /v1/invites)
+# =============================================================================
+
+
+@router.get("/stock", response_model=StockResponse, tags=["Stock & Invites"])
 async def get_stock(
-    pool: str = Query(...),
+    pool: str = Query(default="canva_default"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> StockResponse:
     available, revision = stock.pool_available(conn, pool)
@@ -98,42 +127,65 @@ async def get_stock(
     )
 
 
-@router.get("/teams")
-async def get_teams(
-    pool: str | None = Query(default=None),
+@router.get("/invites", tags=["Stock & Invites"])
+async def list_invites(
+    reveal: bool = Query(default=False, description="Reveal full customer email."),
+    reveal_email: bool = Query(default=False, description="Alias for reveal."),
+    status: str | None = Query(default=None, description="Filter by invite status."),
+    pool: str | None = Query(default=None, description="Filter by pool."),
+    q: str | None = Query(default=None, description="Search by order_code or email substring."),
+    limit: int = Query(default=200, ge=1, le=1000),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    query = """
-        SELECT id, account_id, external_team_id, team_name, pool,
-               capacity_detected, capacity_override, members_count, pending_count,
-               sheet_enabled, ops_paused, health, profile_synced_at
-          FROM teams
-         WHERE sheet_enabled = 1 AND ops_paused = 0 AND health = 'ok'
+    show_email = reveal or reveal_email
+    sql = """
+        SELECT i.*, r.hold_state, r.hold_reason, r.release_reason
+          FROM invites i
+          LEFT JOIN order_reservations r ON r.order_code = i.order_code
+         WHERE 1 = 1
     """
-    params = []
+    params: list[object] = []
+    if status:
+        sql += " AND i.status = ?"
+        params.append(status.strip())
     if pool:
-        query += " AND pool = ?"
-        params.append(pool)
-    query += " ORDER BY id ASC"
+        sql += " AND i.pool = ?"
+        params.append(pool.strip())
+    if q:
+        q_like = f"%{q.strip().lower()}%"
+        sql += " AND (LOWER(i.order_code) LIKE ? OR LOWER(i.email) LIKE ?)"
+        params.extend([q_like, q_like])
+    sql += " ORDER BY i.id DESC LIMIT ?"
+    params.append(limit)
 
-    rows = conn.execute(query, params).fetchall()
-    teams = []
+    rows = conn.execute(sql, params).fetchall()
+    items = []
     for r in rows:
-        teams.append({
+        entry = {
             "id": r["id"],
-            "external_team_id": r["external_team_id"],
-            "team_name": r["team_name"],
+            "order_code": r["order_code"],
+            "attempt": r["attempt"],
+            "invite_round": r["invite_round"],
+            "email_masked": mask_email(r["email"]),
             "pool": r["pool"],
-            "capacity": r["capacity_override"] or r["capacity_detected"],
-            "members_count": r["members_count"] or 0,
-            "pending_count": r["pending_count"] or 0,
-            "free_seats": stock.team_free_seats(conn, r),
-            "profile_synced_at": r["profile_synced_at"],
-        })
-    return {"teams": teams}
+            "team_id": r["team_id"],
+            "status": r["status"],
+            "worker_attempts": r["worker_attempts"],
+            "last_error": r["last_error"],
+            "failure_reason": r["failure_reason"],
+            "hold_state": r["hold_state"],
+            "hold_reason": r["hold_reason"],
+            "release_reason": r["release_reason"],
+            "joined_at": r["joined_at"],
+            "created_at": r["created_at"],
+        }
+        if show_email:
+            entry["email"] = r["email"]
+        items.append(entry)
+    return {"invites": items}
 
 
-@router.post("/invites", response_model=InviteCreateResponse)
+@router.post("/invites", response_model=InviteCreateResponse, tags=["Stock & Invites"])
 async def create_invite(
     req: InviteCreateRequest,
     conn: sqlite3.Connection = Depends(get_db),
@@ -159,6 +211,14 @@ async def create_invite(
     except AdmissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    if req.run_immediately:
+        from worker.runner import run_worker_tick
+
+        run_worker_tick(conn)
+        detail = invites.get_detail(conn, req.order_code)
+        if detail and detail.get("status"):
+            result["status"] = detail["status"]
+
     return InviteCreateResponse(
         status=InviteStatus(result["status"]),
         service_accepted_at=result["service_accepted_at"],
@@ -167,7 +227,7 @@ async def create_invite(
     )
 
 
-@router.get("/invites/{order_code}", response_model=InviteDetailResponse)
+@router.get("/invites/{order_code}", response_model=InviteDetailResponse, tags=["Stock & Invites"])
 async def get_invite(
     order_code: str,
     conn: sqlite3.Connection = Depends(get_db),
@@ -197,7 +257,9 @@ async def get_invite(
     )
 
 
-@router.post("/invites/{order_code}/reinvite", response_model=InviteCreateResponse)
+@router.post(
+    "/invites/{order_code}/reinvite", response_model=InviteCreateResponse, tags=["Stock & Invites"]
+)
 async def reinvite(
     order_code: str,
     req: ReinviteRequest,
@@ -236,7 +298,9 @@ async def reinvite(
     )
 
 
-@router.post("/invites/{order_code}/cancel", response_model=InviteCreateResponse)
+@router.post(
+    "/invites/{order_code}/cancel", response_model=InviteCreateResponse, tags=["Stock & Invites"]
+)
 async def cancel_invite(
     order_code: str,
     req: CancelRequest,
@@ -262,7 +326,911 @@ async def cancel_invite(
     )
 
 
-@router.get("/events", response_model=EventsResponse)
+@router.post("/invites/{order_code}/resolve", tags=["Stock & Invites"])
+async def manual_resolve_invite(
+    order_code: str,
+    req: ManualResolveRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    inv = conn.execute(
+        "SELECT * FROM invites WHERE order_code = ? ORDER BY attempt DESC LIMIT 1",
+        (order_code,),
+    ).fetchone()
+    if inv is None:
+        raise HTTPException(status_code=404, detail="order_not_found")
+
+    now = _now()
+    if req.resolution == "joined":
+        with write_txn(conn) as txn:
+            txn.execute(
+                """
+                UPDATE invites
+                   SET status = 'joined',
+                       joined_at = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (now, now, inv["id"]),
+            )
+            txn.execute(
+                "INSERT INTO audit (invite_id, team_id, kind, detail) VALUES (?, ?, 'manual_resolve', ?)",
+                (
+                    inv["id"],
+                    inv["team_id"],
+                    json.dumps({"resolution": "joined", "note": req.note}),
+                ),
+            )
+        fulfill_hold(conn, order_code)
+        outbox.emit(
+            conn,
+            EventType.INVITE_JOINED,
+            order_code,
+            pool=inv["pool"],
+            attempt=inv["attempt"],
+            invite_round=inv["invite_round"],
+            email=inv["email"],
+            team_ref=str(inv["team_id"]) if inv["team_id"] else None,
+            detail={"manual_resolve": True},
+        )
+        return {"order_code": order_code, "status": "joined"}
+
+    if req.resolution == "not_joined_expired":
+        with write_txn(conn) as txn:
+            txn.execute(
+                """
+                UPDATE invites
+                   SET status = 'expired',
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (now, inv["id"]),
+            )
+            txn.execute(
+                """
+                UPDATE order_reservations
+                   SET hold_state = 'held',
+                       hold_reason = 'expired_choice',
+                       team_id = NULL,
+                       updated_at = ?
+                 WHERE order_code = ?
+                """,
+                (now, order_code),
+            )
+            bump_inventory_revision(txn)
+            txn.execute(
+                "INSERT INTO audit (invite_id, team_id, kind, detail) VALUES (?, ?, 'manual_resolve', ?)",
+                (
+                    inv["id"],
+                    inv["team_id"],
+                    json.dumps({"resolution": "not_joined_expired", "note": req.note}),
+                ),
+            )
+        outbox.emit(
+            conn,
+            EventType.INVITE_EXPIRED,
+            order_code,
+            pool=inv["pool"],
+            attempt=inv["attempt"],
+            invite_round=inv["invite_round"],
+            email=inv["email"],
+            team_ref=str(inv["team_id"]) if inv["team_id"] else None,
+            detail={"manual_resolve": True},
+        )
+        return {"order_code": order_code, "status": "expired"}
+
+    raise HTTPException(status_code=400, detail="invalid_resolution")
+
+
+# =============================================================================
+# C. Teams & Members (/v1/teams)
+# =============================================================================
+
+
+@router.get("/teams", tags=["Teams & Members"])
+async def get_teams(
+    pool: str | None = Query(default=None),
+    include_inactive: bool = Query(default=False),
+    include_roster: bool = Query(default=False),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    query = "SELECT * FROM teams WHERE 1 = 1"
+    params: list[object] = []
+    if not include_inactive:
+        query += " AND sheet_enabled = 1 AND ops_paused = 0 AND health = 'ok'"
+    if pool:
+        query += " AND pool = ?"
+        params.append(pool)
+    query += " ORDER BY id ASC"
+
+    rows = conn.execute(query, params).fetchall()
+    teams_out = []
+    for r in rows:
+        tid = int(r["id"])
+        roster = None
+        if include_roster:
+            roster = get_cached_roster(tid)
+            if roster is None and r["external_team_id"]:
+                try:
+                    roster = _scan_and_cache_team(conn, r)
+                    r = conn.execute("SELECT * FROM teams WHERE id = ?", (tid,)).fetchone()
+                except Exception:
+                    roster = {"members": [], "pending": [], "synced_at": None}
+
+        item = {
+            "id": r["id"],
+            "account_id": r["account_id"],
+            "external_team_id": r["external_team_id"],
+            "team_name": r["team_name"],
+            "plan_name": r["plan_name"],
+            "pool": r["pool"],
+            "capacity": r["capacity_override"] or r["capacity_detected"],
+            "capacity_detected": r["capacity_detected"],
+            "capacity_override": r["capacity_override"],
+            "members_count": r["members_count"] or 0,
+            "pending_count": r["pending_count"] or 0,
+            "free_seats": team_free_seats(conn, r),
+            "sheet_enabled": bool(r["sheet_enabled"]),
+            "ops_paused": bool(r["ops_paused"]),
+            "health": r["health"],
+            "profile_synced_at": r["profile_synced_at"],
+        }
+        if include_roster:
+            item["roster"] = roster
+        teams_out.append(item)
+    return {"teams": teams_out}
+
+
+@router.post("/teams", tags=["Teams & Members"])
+async def create_or_update_team(
+    req: TeamCreateRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    acc = conn.execute("SELECT id FROM accounts WHERE id = ?", (req.account_id,)).fetchone()
+    if acc is None:
+        raise HTTPException(status_code=404, detail="account_not_found")
+
+    now = _now()
+    enabled_int = 1 if req.sheet_enabled else 0
+    with write_txn(conn) as txn:
+        cur = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 sheet_enabled, ops_paused, health, profile_synced_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, 'ok', ?, ?)
+            ON CONFLICT(external_team_id) WHERE external_team_id IS NOT NULL DO UPDATE SET
+                account_id = excluded.account_id,
+                team_name = excluded.team_name,
+                pool = excluded.pool,
+                capacity_detected = excluded.capacity_detected,
+                sheet_enabled = excluded.sheet_enabled,
+                health = 'ok',
+                profile_synced_at = excluded.profile_synced_at,
+                updated_at = excluded.updated_at
+            RETURNING id
+            """,
+            (
+                req.account_id,
+                req.external_team_id,
+                req.team_name,
+                req.pool,
+                req.capacity_detected,
+                enabled_int,
+                now,
+                now,
+            ),
+        )
+        team_id = cur.fetchone()[0]
+        rev = bump_inventory_revision(txn)
+
+    return {"status": "ok", "team_id": team_id, "inventory_revision": rev}
+
+
+@router.post("/teams/scan-all", tags=["Teams & Members"])
+async def scan_all_teams(conn: sqlite3.Connection = Depends(get_db)) -> dict:
+    """Scan all teams directly on Canva to sync real `capacity_detected`, `members`, and `pending`."""
+    rows = conn.execute("SELECT * FROM teams ORDER BY id ASC").fetchall()
+    scanned = []
+    for t in rows:
+        if not t["external_team_id"]:
+            continue
+        roster = _scan_and_cache_team(conn, t)
+        t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (t["id"],)).fetchone()
+        scanned.append(
+            {
+                "team_id": t["id"],
+                "external_team_id": t["external_team_id"],
+                "team_name": t_after["team_name"],
+                "capacity_detected": t_after["capacity_detected"],
+                "members_count": len(roster["members"]),
+                "pending_count": len(roster["pending"]),
+                "free_seats": team_free_seats(conn, t_after),
+            }
+        )
+    return {"status": "ok", "scanned": scanned}
+
+
+@router.post("/teams/{team_id}/scan", tags=["Teams & Members"])
+async def scan_single_team(
+    team_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if not t or not t["external_team_id"]:
+        raise HTTPException(status_code=404, detail="team_not_found")
+    roster = _scan_and_cache_team(conn, t)
+    t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    return {
+        "status": "ok",
+        "team_id": team_id,
+        "external_team_id": t_after["external_team_id"],
+        "team_name": t_after["team_name"],
+        "capacity_detected": t_after["capacity_detected"],
+        "members_count": len(roster["members"]),
+        "pending_count": len(roster["pending"]),
+        "free_seats": team_free_seats(conn, t_after),
+        "roster": roster,
+    }
+
+
+@router.get("/teams/{team_id}/roster", tags=["Teams & Members"])
+@router.get("/teams/{team_id}/members", tags=["Teams & Members"], include_in_schema=False)
+async def get_team_roster(
+    team_id: int,
+    scan: bool = Query(default=False),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Return full member roster (`email`, `user_id`, `display_name`, `role`, `joined_at`, `order_code`) and `pending` invitations."""
+    t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if t is None:
+        raise HTTPException(status_code=404, detail="team_not_found")
+
+    if scan and t["external_team_id"]:
+        try:
+            roster = _scan_and_cache_team(conn, t)
+            t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+            return {
+                "ok": True,
+                "team_id": team_id,
+                "team_name": t_after["team_name"],
+                "free_seats": team_free_seats(conn, t_after),
+                "members": roster.get("members", []),
+                "pending": roster.get("pending", []),
+                "synced_at": roster.get("synced_at"),
+            }
+        except Exception:
+            pass
+
+    roster = get_cached_roster(team_id)
+    if roster and roster.get("members"):
+        return {
+            "ok": True,
+            "team_id": team_id,
+            "team_name": t["team_name"],
+            "free_seats": team_free_seats(conn, t),
+            "members": roster.get("members", []),
+            "pending": roster.get("pending", []),
+            "synced_at": roster.get("synced_at"),
+        }
+
+    try:
+        member_rows = conn.execute(
+            """
+            SELECT email, user_id, display_name, role, joined_at, first_seen_at, is_initial, order_code
+              FROM team_members
+             WHERE team_id = ?
+             ORDER BY
+                CASE WHEN role IN ('OWNER', 'A') THEN 1
+                     WHEN role IN ('ADMIN') THEN 2
+                     ELSE 3 END ASC,
+                joined_at DESC,
+                email ASC
+            """,
+            (team_id,),
+        ).fetchall()
+    except Exception:
+        member_rows = []
+
+    if member_rows:
+        members_list = [dict(r) for r in member_rows]
+        return {
+            "ok": True,
+            "team_id": team_id,
+            "team_name": t["team_name"],
+            "free_seats": team_free_seats(conn, t),
+            "members": members_list,
+            "pending": [],
+            "synced_at": t["profile_synced_at"],
+        }
+
+    if t["external_team_id"]:
+        try:
+            roster = _scan_and_cache_team(conn, t)
+            t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+            return {
+                "ok": True,
+                "team_id": team_id,
+                "team_name": t_after["team_name"],
+                "free_seats": team_free_seats(conn, t_after),
+                "members": roster.get("members", []),
+                "pending": roster.get("pending", []),
+                "synced_at": roster.get("synced_at"),
+            }
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "team_id": team_id,
+        "team_name": t["team_name"],
+        "free_seats": team_free_seats(conn, t),
+        "members": [],
+        "pending": [],
+        "synced_at": None,
+    }
+
+
+@router.post("/teams/{team_id}/ops-pause", tags=["Teams & Members"])
+async def toggle_team_ops_pause(
+    team_id: int,
+    req: OpsPauseRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    team = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if team is None:
+        raise HTTPException(status_code=404, detail="team_not_found")
+
+    new_val = 1 if req.ops_paused else 0
+    now = _now()
+    with write_txn(conn) as txn:
+        txn.execute(
+            "UPDATE teams SET ops_paused = ?, updated_at = ? WHERE id = ?",
+            (new_val, now, team_id),
+        )
+        revision = bump_inventory_revision(txn)
+        txn.execute(
+            "INSERT INTO audit (account_id, team_id, kind, detail) VALUES (?, ?, 'ops_paused_toggle', ?)",
+            (
+                team["account_id"],
+                team_id,
+                json.dumps({"ops_paused": req.ops_paused, "reason": req.reason}),
+            ),
+        )
+
+    outbox.emit(
+        conn,
+        EventType.INVENTORY_CHANGED,
+        f"TEAM-{team_id}",
+        pool=team["pool"],
+        team_ref=str(team_id),
+        detail={
+            "pool": team["pool"],
+            "inventory_revision": revision,
+            "reason": "ops_paused" if req.ops_paused else "ops_unpaused",
+        },
+    )
+    return {
+        "team_id": team_id,
+        "ops_paused": req.ops_paused,
+        "inventory_revision": revision,
+    }
+
+
+@router.post("/teams/{team_id}/invite", tags=["Teams & Members"])
+async def invite_member_to_team(
+    team_id: int,
+    request: Request,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Directly invite an email into a specific Canva team (`team_id`). Supports both JSON and Form bodies."""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        body = await request.json()
+        parsed = DirectTeamInviteRequest(**body)
+        email = str(parsed.email)
+        order_code = parsed.order_code or ""
+    else:
+        form = await request.form()
+        email = str(form.get("email") or "").strip()
+        order_code = str(form.get("order_code") or "").strip()
+        if not email:
+            raise HTTPException(status_code=400, detail="missing_email")
+
+    t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if t is None:
+        raise HTTPException(status_code=404, detail="team_not_found")
+    if t["ops_paused"]:
+        raise HTTPException(status_code=400, detail="team_ops_paused")
+
+    from worker.runner import run_worker_tick
+
+    email_clean = email.strip().lower()
+    now_dt = datetime.now()
+    if not order_code.strip():
+        order_code = f"DH_{now_dt.strftime('%Y%m%d')}_{random.randint(1000, 9999)}"
+    else:
+        order_code = order_code.strip()
+
+    pool = t["pool"] or "canva_default"
+
+    existing_joined = conn.execute(
+        "SELECT 1 FROM invites WHERE pool = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?)) AND status = 'joined' LIMIT 1",
+        (pool, email_clean),
+    ).fetchone()
+    if existing_joined is not None:
+        try:
+            _scan_and_cache_team(conn, t)
+        except Exception:
+            pass
+
+    try:
+        invites.admit(
+            conn,
+            order_code=order_code,
+            email=email_clean,
+            attempt=1,
+            pool=pool,
+        )
+    except AdmissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    with write_txn(conn) as txn:
+        txn.execute(
+            "UPDATE order_reservations SET team_id = ? WHERE order_code = ?",
+            (team_id, order_code),
+        )
+        txn.execute(
+            "UPDATE invites SET team_id = ? WHERE order_code = ? AND attempt = 1",
+            (team_id, order_code),
+        )
+
+    worker_summary = run_worker_tick(conn)
+    roster = {"members": [], "pending": []}
+    try:
+        roster = _scan_and_cache_team(conn, t)
+    except Exception:
+        pass
+
+    inv_row = conn.execute(
+        "SELECT status, last_error FROM invites WHERE order_code = ? ORDER BY attempt DESC LIMIT 1",
+        (order_code,),
+    ).fetchone()
+
+    return {
+        "status": "ok",
+        "accepted": bool(inv_row and inv_row["status"] in ("invited", "joined")),
+        "invite_status": inv_row["status"] if inv_row else None,
+        "last_error": inv_row["last_error"] if inv_row else None,
+        "team_id": team_id,
+        "team_name": t["team_name"],
+        "order_code": order_code,
+        "email": email_clean,
+        "worker_tick": worker_summary["processed"],
+        "members_count": len(roster["members"]),
+        "pending_count": len(roster["pending"]),
+        "pending": roster["pending"],
+    }
+
+
+@router.post("/teams/{team_id}/pending/delete", tags=["Teams & Members"])
+async def delete_team_pending_invite(
+    team_id: int,
+    req: DeletePendingRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Revoke a pending invitation directly on Canva and release any active hold for that email."""
+    from worker.canva_client import TeamSnapshot  # noqa: F401 - ensures tools/ on sys.path
+    from worker.reconcile import _load_account_cookies
+    import invite_lib
+
+    t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if t is None or not t["external_team_id"]:
+        raise HTTPException(status_code=404, detail="team_not_found")
+    norm_email = req.email.strip().lower()
+    cookies = _load_account_cookies(conn, int(t["account_id"]))
+    status_code = invite_lib.delete(t["external_team_id"], req.email.strip(), cookies)
+
+    now_iso = _now()
+    affected_orders: list[str] = []
+    with write_txn(conn) as txn:
+        inv_rows = txn.execute(
+            """
+            SELECT id, order_code FROM invites
+             WHERE team_id = ?
+               AND LOWER(TRIM(email)) = ?
+               AND status IN ('queued', 'inviting', 'invited', 'vanished', 'revoking')
+            """,
+            (team_id, norm_email),
+        ).fetchall()
+        for ir in inv_rows:
+            affected_orders.append(ir["order_code"])
+            txn.execute(
+                """
+                UPDATE invites
+                   SET status = 'cancelled',
+                       closed_at = ?,
+                       last_error = 'pending_deleted',
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (now_iso, now_iso, ir["id"]),
+            )
+        if affected_orders:
+            bump_inventory_revision(txn)
+
+    for oc in affected_orders:
+        release_hold(conn, oc, "pending_deleted")
+
+    roster = {"members": [], "pending": []}
+    try:
+        roster = _scan_and_cache_team(conn, t)
+    except Exception:
+        pass
+    return {
+        "status": "ok",
+        "canva_status": status_code,
+        "deleted_email": req.email.strip(),
+        "affected_orders": affected_orders,
+        "members_count": len(roster["members"]),
+        "pending_count": len(roster["pending"]),
+        "pending": roster["pending"],
+    }
+
+
+@router.post("/teams/{team_id}/members/remove", tags=["Teams & Members"])
+@router.post("/teams/{team_id}/members/delete", tags=["Teams & Members"], include_in_schema=False)
+async def remove_team_member_endpoint(
+    team_id: int,
+    req: RemoveMemberRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Remove an existing member from the Canva team (`POST /_ajax/profile/brands/members`)
+    and synchronize `team_members`, `invites`, and `order_reservations`.
+    """
+    from worker.canva_client import TeamSnapshot  # noqa: F401 - ensures tools/ on sys.path
+    from worker.reconcile import _load_account_cookies
+    import invite_lib
+
+    if not (req.user_id and req.user_id.strip()) and not (req.email and req.email.strip()):
+        raise HTTPException(status_code=400, detail="missing_user_id_or_email")
+
+    t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if t is None or not t["external_team_id"]:
+        raise HTTPException(status_code=404, detail="team_not_found")
+
+    norm_email = req.email.strip().lower() if req.email else None
+    target_uid = req.user_id.strip() if req.user_id else None
+
+    if not target_uid and norm_email:
+        tm_row = conn.execute(
+            "SELECT user_id FROM team_members WHERE team_id = ? AND email = ?",
+            (team_id, norm_email),
+        ).fetchone()
+        if tm_row and tm_row["user_id"]:
+            target_uid = tm_row["user_id"]
+
+    if not norm_email and target_uid:
+        tm_row = conn.execute(
+            "SELECT email FROM team_members WHERE team_id = ? AND user_id = ?",
+            (team_id, target_uid),
+        ).fetchone()
+        if tm_row and tm_row["email"]:
+            norm_email = tm_row["email"].strip().lower()
+
+    cookies = _load_account_cookies(conn, int(t["account_id"]))
+    status_code, body = invite_lib.remove_member(
+        t["external_team_id"],
+        cookies,
+        user_id=target_uid,
+        email=norm_email,
+    )
+    if status_code != 200 or (isinstance(body, dict) and body.get("type") == "ERROR"):
+        raise HTTPException(
+            status_code=502 if status_code != 404 else 404,
+            detail=body.get("error")
+            if isinstance(body, dict) and body.get("error")
+            else f"canva_remove_failed_{status_code}",
+        )
+
+    now_iso = _now()
+    affected_orders: list[str] = []
+    with write_txn(conn) as txn:
+        if norm_email:
+            txn.execute(
+                "DELETE FROM team_members WHERE team_id = ? AND email = ?",
+                (team_id, norm_email),
+            )
+            inv_rows = txn.execute(
+                "SELECT id, order_code FROM invites WHERE team_id = ? AND LOWER(TRIM(email)) = ? AND status = 'joined'",
+                (team_id, norm_email),
+            ).fetchall()
+            for ir in inv_rows:
+                affected_orders.append(ir["order_code"])
+                txn.execute(
+                    """
+                    UPDATE invites
+                       SET status = 'cancelled',
+                           closed_at = ?,
+                           last_error = 'removed_from_team',
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (now_iso, now_iso, ir["id"]),
+                )
+        elif target_uid:
+            txn.execute(
+                "DELETE FROM team_members WHERE team_id = ? AND user_id = ?",
+                (team_id, target_uid),
+            )
+
+        txn.execute(
+            "INSERT INTO audit (account_id, team_id, kind, detail) VALUES (?, ?, 'member_removed', ?)",
+            (
+                t["account_id"],
+                team_id,
+                json.dumps(
+                    {
+                        "user_id": target_uid,
+                        "email": norm_email,
+                        "affected_orders": affected_orders,
+                    }
+                ),
+            ),
+        )
+        bump_inventory_revision(txn)
+
+    for oc in affected_orders:
+        release_hold(conn, oc, "member_removed")
+
+    roster = _scan_and_cache_team(conn, t)
+    t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    return {
+        "ok": True,
+        "status": "ok",
+        "canva_status": status_code,
+        "removed_user_id": target_uid,
+        "removed_email": norm_email,
+        "affected_orders": affected_orders,
+        "members_count": len(roster["members"]),
+        "free_seats": team_free_seats(conn, t_after),
+    }
+
+
+# =============================================================================
+# D. Cookie Sessions (/v1/sessions)
+# =============================================================================
+
+
+@router.get("/sessions", tags=["Sessions"])
+async def list_sessions(conn: sqlite3.Connection = Depends(get_db)) -> dict:
+    """List Canva Owner/Admin account sessions without ever exposing `storage_state`."""
+    rows = conn.execute(
+        """
+        SELECT id, label, owner_email, owner_name, session_status,
+               health, health_note, last_keepalive_at, enabled, updated_at
+          FROM accounts
+         ORDER BY id ASC
+        """
+    ).fetchall()
+    return {"sessions": [dict(r) for r in rows]}
+
+
+def _import_session_and_optional_team(
+    conn: sqlite3.Connection,
+    *,
+    raw_cookie: str,
+    external_team_id: str | None = None,
+    label: str | None = None,
+    owner_email: str | None = None,
+    owner_name: str | None = None,
+    pool: str = "canva_default",
+    auto_scan: bool = True,
+) -> dict:
+    try:
+        parsed_cookies = parse_canva_cookies(raw_cookie)
+    except CookieValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    detected_brand = parsed_cookies.get("CB") or parsed_cookies.get("CBID")
+    if not detected_brand and parsed_cookies.get("CAU"):
+        try:
+            cau = parsed_cookies["CAU"]
+            padded = cau + "=" * (-len(cau) % 4)
+            obj = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+            if isinstance(obj, dict) and isinstance(obj.get("B"), str):
+                detected_brand = obj["B"]
+        except Exception:
+            pass
+
+    typed_brand = (external_team_id or "").strip()
+    brand_id = typed_brand or detected_brand
+
+    final_label = (label or "").strip()
+    if not final_label:
+        if brand_id:
+            existing_team = conn.execute(
+                "SELECT account_id FROM teams WHERE external_team_id = ?", (brand_id,)
+            ).fetchone()
+            if existing_team and existing_team["account_id"]:
+                acc = conn.execute(
+                    "SELECT label FROM accounts WHERE id = ?", (existing_team["account_id"],)
+                ).fetchone()
+                if acc and acc["label"]:
+                    final_label = acc["label"]
+        if not final_label:
+            final_label = (
+                f"team_{brand_id}"
+                if brand_id
+                else f"account_{int(datetime.now(timezone.utc).timestamp())}"
+            )
+
+    try:
+        res = import_account_session(
+            conn,
+            label=final_label,
+            raw_cookie=raw_cookie,
+            owner_email=owner_email,
+            owner_name=owner_name,
+            from_sheet=False,
+        )
+    except CookieValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    team_id = None
+    rev = None
+    now = _now()
+
+    with write_txn(conn) as txn:
+        txn.execute(
+            "INSERT INTO audit (account_id, kind, detail) VALUES (?, 'session_import', ?)",
+            (res["account_id"], json.dumps({"label": final_label, "action": res["action"]})),
+        )
+        if brand_id:
+            cur = txn.execute(
+                """
+                INSERT INTO teams
+                    (account_id, external_team_id, team_name, pool,
+                     sheet_enabled, ops_paused, health, profile_synced_at, updated_at)
+                VALUES (?, ?, ?, ?, 1, 0, 'ok', ?, ?)
+                ON CONFLICT(external_team_id) WHERE external_team_id IS NOT NULL DO UPDATE SET
+                    account_id = excluded.account_id,
+                    team_name = COALESCE(teams.team_name, excluded.team_name),
+                    pool = excluded.pool,
+                    sheet_enabled = 1,
+                    health = 'ok',
+                    profile_synced_at = excluded.profile_synced_at,
+                    updated_at = excluded.updated_at
+                RETURNING id
+                """,
+                (
+                    res["account_id"],
+                    brand_id,
+                    owner_name or final_label,
+                    pool or "canva_default",
+                    now,
+                    now,
+                ),
+            )
+            team_id = cur.fetchone()[0]
+            rev = bump_inventory_revision(txn)
+
+    scan_summary = None
+    if auto_scan and team_id and brand_id:
+        try:
+            t_row = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+            _scan_and_cache_team(conn, t_row)
+            t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+            scan_summary = {
+                "team_name": t_after["team_name"],
+                "capacity_detected": t_after["capacity_detected"],
+                "members_count": t_after["members_count"],
+                "pending_count": t_after["pending_count"],
+                "free_seats": team_free_seats(conn, t_after),
+            }
+        except Exception as exc:
+            scan_summary = {"scan_error": str(exc)}
+
+    return {
+        "status": "ok",
+        "account_id": res["account_id"],
+        "action": res["action"],
+        "detected_brand_id": res.get("detected_brand_id") or brand_id,
+        "team_id": team_id,
+        "external_team_id": brand_id,
+        "inventory_revision": rev,
+        "team_scan": scan_summary,
+    }
+
+
+@router.post("/sessions/import", tags=["Sessions"])
+async def import_session_endpoint(
+    req: SessionImportRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    return _import_session_and_optional_team(
+        conn,
+        raw_cookie=req.raw_cookie,
+        external_team_id=req.external_team_id,
+        label=req.label,
+        owner_email=req.owner_email,
+        owner_name=req.owner_name,
+        pool=req.pool,
+        auto_scan=req.auto_scan,
+    )
+
+
+@router.post("/sessions/import-form", tags=["Sessions"])
+async def import_session_form_endpoint(
+    raw_cookie: str = Form(...),
+    external_team_id: str | None = Form(default=None),
+    label: str | None = Form(default=None),
+    owner_email: str | None = Form(default=None),
+    owner_name: str | None = Form(default=None),
+    pool: str = Form(default="canva_default"),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Form-based import so raw cookies containing `"` never break JSON."""
+    return _import_session_and_optional_team(
+        conn,
+        raw_cookie=raw_cookie,
+        external_team_id=external_team_id,
+        label=label,
+        owner_email=owner_email,
+        owner_name=owner_name,
+        pool=pool,
+        auto_scan=True,
+    )
+
+
+@router.post("/sessions/{account_id}/pause-all-teams", tags=["Sessions"])
+async def pause_all_account_teams(
+    account_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    teams = conn.execute(
+        "SELECT * FROM teams WHERE account_id = ?", (account_id,)
+    ).fetchall()
+    if not teams:
+        raise HTTPException(status_code=404, detail="no_teams_for_account")
+
+    now = _now()
+    pools = sorted({t["pool"] for t in teams})
+    with write_txn(conn) as txn:
+        txn.execute(
+            "UPDATE teams SET ops_paused = 1, updated_at = ? WHERE account_id = ?",
+            (now, account_id),
+        )
+        revision = bump_inventory_revision(txn)
+        txn.execute(
+            "INSERT INTO audit (account_id, kind, detail) VALUES (?, 'pause_all_teams', ?)",
+            (account_id, json.dumps({"team_ids": [t["id"] for t in teams]})),
+        )
+
+    for pool in pools:
+        outbox.emit(
+            conn,
+            EventType.INVENTORY_CHANGED,
+            f"ACC-{account_id}",
+            pool=pool,
+            detail={
+                "pool": pool,
+                "inventory_revision": revision,
+                "reason": "ops_paused",
+            },
+        )
+    return {
+        "account_id": account_id,
+        "paused_teams": len(teams),
+        "inventory_revision": revision,
+    }
+
+
+# =============================================================================
+# E. Real-Time Event Stream (/v1/events)
+# =============================================================================
+
+
+@router.get("/events", response_model=EventsResponse, tags=["Events"])
 async def get_events(
     after: int = Query(...),
     limit: int = Query(100),

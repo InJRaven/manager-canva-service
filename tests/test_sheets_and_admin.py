@@ -1,4 +1,4 @@
-"""Tests for Session/Cookie Crypto, 4-format Cookie Parser, Sheets Sync, and Admin UI."""
+"""Tests for Session/Cookie Crypto, 4-format Cookie Parser, Sheets Sync, and Headless Management API (/v1)."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from admin_ui.app import admin_app, mask_email
 from app.api.routes import get_db
 from app.db.connection import connect, write_txn
 from app.db.migrate import apply_schema
+from app.main import app
 from app.security.session_crypto import (
     SessionCryptoError,
     decrypt_cookies_dict,
@@ -20,6 +20,7 @@ from app.security.session_crypto import (
 )
 from app.service.invites import admit
 from app.service.stock import pool_available
+from app.service.teams import _scan_and_cache_team, mask_email
 from sheets.cookie_parser import (
     CookieValidationError,
     compute_cookie_hash,
@@ -34,6 +35,7 @@ from sheets.sync import (
 )
 
 NOW_ISO = datetime.now(timezone.utc).isoformat()
+TEST_API_HEADERS = {"X-API-Key": "test-secret-do-not-use-in-prod"}
 
 
 @pytest.fixture
@@ -49,10 +51,10 @@ def admin_client(conn):
     def _override_db():
         yield conn
 
-    admin_app.dependency_overrides[get_db] = _override_db
-    client = TestClient(admin_app)
+    app.dependency_overrides[get_db] = _override_db
+    client = TestClient(app, headers=TEST_API_HEADERS)
     yield client
-    admin_app.dependency_overrides.clear()
+    app.dependency_overrides.clear()
 
 
 # --- Cookie Parser (4 formats + domain filter + validation) -----------------
@@ -206,13 +208,13 @@ def test_team_metadata_sync_captures_baseline_and_emits_inventory_changed(conn):
     assert count == 1
 
 
-# --- Admin UI (:8081) -------------------------------------------------------
+# --- Headless Management API (/v1) ------------------------------------------
 
 
 def test_admin_ui_ops_pause_and_manual_resolve(admin_client, conn):
-    # 1. Import session via Admin UI (write-only)
+    # 1. Import session via /v1/sessions/import (write-only)
     resp = admin_client.post(
-        "/admin/sessions/import",
+        "/v1/sessions/import",
         json={
             "label": "admin_acc",
             "raw_cookie": "CAZ=secret_caz; __cuid=cuid_123",
@@ -222,8 +224,8 @@ def test_admin_ui_ops_pause_and_manual_resolve(admin_client, conn):
     assert resp.status_code == 200
     acc_id = resp.json()["account_id"]
 
-    # Verify GET /admin/sessions never exposes storage_state or secret_caz
-    sess_resp = admin_client.get("/admin/sessions")
+    # Verify GET /v1/sessions never exposes storage_state or secret_caz
+    sess_resp = admin_client.get("/v1/sessions")
     assert sess_resp.status_code == 200
     assert "secret_caz" not in sess_resp.text
     assert "storage_state" not in sess_resp.text
@@ -244,9 +246,9 @@ def test_admin_ui_ops_pause_and_manual_resolve(admin_client, conn):
     avail, _ = pool_available(conn, "canva_default")
     assert avail == 5
 
-    # 2. Emergency ops_pause toggle from Admin UI -> stock drops to 0 immediately
+    # 2. Emergency ops_pause toggle from /v1/teams/{team_id}/ops-pause -> stock drops to 0 immediately
     pause_resp = admin_client.post(
-        f"/admin/teams/{team_id}/ops-pause",
+        f"/v1/teams/{team_id}/ops-pause",
         json={"ops_paused": True, "reason": "suspected cookie leak"},
     )
     assert pause_resp.status_code == 200
@@ -255,30 +257,29 @@ def test_admin_ui_ops_pause_and_manual_resolve(admin_client, conn):
 
     # Unpause -> stock restored to 5
     admin_client.post(
-        f"/admin/teams/{team_id}/ops-pause",
+        f"/v1/teams/{team_id}/ops-pause",
         json={"ops_paused": False, "reason": "verified safe"},
     )
     assert pool_available(conn, "canva_default")[0] == 5
 
-    # 3. Admit an order, check masked email in /admin/invites, and manual resolve
+    # 3. Admit an order, check masked email in /v1/invites, and manual resolve
     admit(conn, order_code="ORD-ADMIN", email="customer@example.com", attempt=1, pool="canva_default")
-    inv_list = admin_client.get("/admin/invites").json()["invites"]
+    inv_list = admin_client.get("/v1/invites").json()["invites"]
     assert inv_list[0]["email_masked"] == mask_email("customer@example.com")
     assert "customer@example.com" not in json.dumps(inv_list)
 
     resolve_resp = admin_client.post(
-        "/admin/invites/ORD-ADMIN/resolve",
+        "/v1/invites/ORD-ADMIN/resolve",
         json={"resolution": "joined", "note": "verified screenshot"},
     )
     assert resolve_resp.status_code == 200
     assert resolve_resp.json()["status"] == "joined"
 
 
-
 def test_admin_ui_cookie_import_form_minimal(admin_client, conn):
     # Test importing with only Brand ID and raw cookie (no label, no owner_email, no pool)
     resp = admin_client.post(
-        "/admin/sessions/import-form",
+        "/v1/sessions/import-form",
         data={
             "external_team_id": "TEST_BRAND_99",
             "raw_cookie": "CAZ=secret_caz_99; __cuid=cuid_99",
@@ -297,7 +298,7 @@ def test_admin_ui_cookie_import_form_minimal(admin_client, conn):
 
     # Test importing with ONLY raw cookie containing CB (brand detected automatically)
     resp2 = admin_client.post(
-        "/admin/sessions/import-form",
+        "/v1/sessions/import-form",
         data={
             "raw_cookie": "CAZ=secret_caz_100; __cuid=cuid_100; CB=DETECTED_BRAND_100",
         },
@@ -318,7 +319,6 @@ def test_canva_membership_events_and_auto_join_date_backfill(conn, monkeypatch):
     `joined_at` (clearing `is_initial = 0`) for all old and new team members.
     """
     import invite_lib
-    from admin_ui.app import _scan_and_cache_team
 
     res = import_account_session(
         conn,
@@ -461,13 +461,12 @@ def test_canva_membership_events_and_auto_join_date_backfill(conn, monkeypatch):
 
 
 def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch):
-    """Verify `POST /admin/teams/{team_id}/members/remove` calls Canva's
+    """Verify `POST /v1/teams/{team_id}/members/remove` calls Canva's
     `updatebrandmembers` (`POST /_ajax/profile/brands/members` with `{"brand": ..., "remove": [uid]}`),
     removes the member from `team_members`, cancels the matching `joined` invite,
     releases the `order_reservations` hold, and records an `audit` log.
     """
     import invite_lib
-    from admin_ui.app import _scan_and_cache_team
 
     res = import_account_session(
         conn,
@@ -578,9 +577,9 @@ def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch
         == 2
     )
 
-    # Call Admin API to remove member by email (resolved to U_TGT_99999 automatically)
+    # Call /v1 API to remove member by email (resolved to U_TGT_99999 automatically)
     resp = admin_client.post(
-        f"/admin/teams/{team_id}/members/remove",
+        f"/v1/teams/{team_id}/members/remove",
         json={"email": "target@example.com"},
     )
     assert resp.status_code == 200

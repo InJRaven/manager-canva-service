@@ -2,7 +2,7 @@
 #
 # Targets:
 #   1. `service` (default): Lightweight 100% browserless Python image (~150MB)
-#      for running the Internal API (:8080), Admin UI (:8081), and Worker loop.
+#      for running the Headless REST API (:8080, /v1) and Worker loop.
 #      Mints Castle (`B`) and Fingerprint (`F`) tokens in pure Python and fetches
 #      reCAPTCHA Enterprise (`I`) tokens over HTTP from `CANVA_I_TOKEN_URL`.
 #   2. `itoken`: Linux container with Chromium + Xvfb virtual display for running
@@ -26,7 +26,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml ./
 RUN pip install --upgrade pip && \
     pip install \
-        "bcrypt>=5.0.0" \
         "cryptography>=50.0.2" \
         "curl-cffi>=0.16.3" \
         "email-validator>=2.3.0" \
@@ -34,13 +33,11 @@ RUN pip install --upgrade pip && \
         "google-auth>=2.62.0" \
         "gspread>=6.2.1" \
         "httpx>=0.28.1" \
-        "jinja2>=3.1.6" \
         "pydantic>=2.14.1" \
         "python-multipart>=0.0.32" \
         "uvicorn[standard]>=0.54.0"
 
 COPY app ./app
-COPY admin_ui ./admin_ui
 COPY sheets ./sheets
 COPY worker ./worker
 COPY tools ./tools
@@ -49,11 +46,11 @@ COPY tests ./tests
 RUN mkdir -p /app/data /app/secrets
 
 # -----------------------------------------------------------------------------
-# Target 1: `service` (100% browserless API / Admin UI / Worker)
+# Target 1: `service` (100% browserless Headless API / Worker)
 # -----------------------------------------------------------------------------
 FROM base AS service
 
-EXPOSE 8080 8081
+EXPOSE 8080
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
 

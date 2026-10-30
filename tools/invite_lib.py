@@ -16,7 +16,9 @@ Supports both:
 
 Roles: "B" = Team member, "C" = Team brand designer.
 """
+import asyncio
 import base64
+import concurrent.futures
 import json
 import os
 import random
@@ -169,18 +171,15 @@ _EVENT_TYPE_MAP = {
 }
 
 
+_EVENTS_FORBIDDEN_BRANDS: set[str] = set()
+
+
 def membership_events(brand, cookies, *, user_id=None, max_pages=20):
     """Fetch historical brand membership change events (`IOb` / `__c.fvu`) via
     `GET /_ajax/profile/memberships/events` (`canva_request="findbrandmembershipevents"`).
-
-    Each event contains:
-      - `id` (field 5 / `E`): monotonic event ID
-      - `brand` (field 1 / `A`): brand ID (`B...`)
-      - `user_id` (field 2 / `B`): Canva user ID (`U...`)
-      - `type` (field 3 / `C`): `"ADD"` | `"REMOVE"` | `"LOCK"` | `"UNLOCK"`
-      - `change_date_ms` (field 4 / `D` / `changeDate`): epoch milliseconds
-      - `joined_at`: UTC ISO-8601 string converted from `change_date_ms`
     """
+    if brand in _EVENTS_FORBIDDEN_BRANDS:
+        return []
     events = []
     continuation = None
     for _ in range(max_pages):
@@ -197,7 +196,11 @@ def membership_events(brand, cookies, *, user_id=None, max_pages=20):
             canva_request="findbrandmembershipevents",
             params=params,
         )
-        if getattr(r, "status_code", 200) != 200:
+        sc = getattr(r, "status_code", 200)
+        if sc in (401, 403, 404):
+            _EVENTS_FORBIDDEN_BRANDS.add(brand)
+            break
+        if sc != 200:
             break
         data = _unwrap(r.text) or {}
         raw_events = (
@@ -236,13 +239,9 @@ def membership_events(brand, cookies, *, user_id=None, max_pages=20):
 
 
 def member_join_dates(brand, cookies, *, members_list=None):
-    """Resolve `{user_id: joined_at_iso}` for brand members from `findbrandmembershipevents`.
-
-    For each `user_id`, picks the latest `ADD` event (`max(change_date_ms, id)`).
-    If `members_list` is provided and any member's `user_id` is still missing after
-    scanning the brand-level event stream, queries `membership_events(brand, cookies, user_id=uid)`
-    directly for that user.
-    """
+    """Resolve `{user_id: joined_at_iso}` for brand members from `findbrandmembershipevents`."""
+    if brand in _EVENTS_FORBIDDEN_BRANDS:
+        return {}
     best_by_user = {}  # user_id -> (change_date_ms, ev_id, joined_at_iso)
 
     def _ingest(ev_list):
@@ -259,16 +258,20 @@ def member_join_dates(brand, cookies, *, members_list=None):
             if prev is None or (ms, eid) >= (prev[0], prev[1]):
                 best_by_user[uid] = (ms, eid, iso_val)
 
-    _ingest(membership_events(brand, cookies))
+    brand_evs = membership_events(brand, cookies)
+    _ingest(brand_evs)
 
-    if members_list:
+    if members_list and brand not in _EVENTS_FORBIDDEN_BRANDS and brand_evs:
         missing_uids = [
             m.get("user_id")
             for m in members_list
             if isinstance(m, dict) and m.get("user_id") and m.get("user_id") not in best_by_user
         ]
-        for uid in missing_uids:
-            _ingest(membership_events(brand, cookies, user_id=uid, max_pages=2))
+        if len(missing_uids) <= 3:
+            for uid in missing_uids:
+                if brand in _EVENTS_FORBIDDEN_BRANDS:
+                    break
+                _ingest(membership_events(brand, cookies, user_id=uid, max_pages=2))
 
     return {uid: val[2] for uid, val in best_by_user.items()}
 
@@ -354,10 +357,6 @@ def update_role(brand, email, role, cookies):
 def remove_member(brand, cookies, *, user_id=None, email=None):
     """Remove an existing member from `brand` via `POST /_ajax/profile/brands/members`
     (`canva_request="updatebrandmembers"`, protobuf schema `__c.Ylw`).
-
-    Accepts either `user_id` (`U...`) directly or `email` (which resolves `user_id`
-    from `members(brand, cookies, include_join_dates=False)`).
-    Returns `(status_code, parsed_body)`.
     """
     target_uid = (user_id or "").strip()
     if not target_uid and email:
@@ -440,7 +439,7 @@ def fetch_i_token_remote(
     return None
 
 
-def mint_i_token_cdp(
+def _mint_i_token_cdp_sync(
     action=RECAPTCHA_ACTION,
     sitekey=RECAPTCHA_SITEKEY,
     *,
@@ -449,13 +448,6 @@ def mint_i_token_cdp(
     profile_dir=None,
     timeout_s=15.0,
 ):
-    """Mint a fresh reCAPTCHA Enterprise (`I`) token via CDP `grecaptcha.enterprise.execute`
-    without touching the UI/DOM.
-
-    Because reCAPTCHA Enterprise ('I') is NOT bound to Canva account cookies, this works
-    with an unauthenticated temporary profile on `https://www.canva.com/login` on ANY
-    machine (no `acc2_browser_profile` required).
-    """
     if sync_playwright is None:
         return None
 
@@ -553,6 +545,50 @@ def mint_i_token_cdp(
         p.stop()
 
 
+def mint_i_token_cdp(
+    action=RECAPTCHA_ACTION,
+    sitekey=RECAPTCHA_SITEKEY,
+    *,
+    port=PORT,
+    auto_launch=True,
+    profile_dir=None,
+    timeout_s=15.0,
+):
+    """Mint a fresh reCAPTCHA Enterprise (`I`) token via CDP `grecaptcha.enterprise.execute`
+    without touching the UI/DOM. Safe to call from both synchronous code and inside an
+    active `asyncio` event loop (such as FastAPI `async def` routes).
+    """
+    if sync_playwright is None:
+        return None
+    try:
+        asyncio.get_running_loop()
+        in_async_loop = True
+    except RuntimeError:
+        in_async_loop = False
+
+    if in_async_loop:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(
+                _mint_i_token_cdp_sync,
+                action,
+                sitekey,
+                port=port,
+                auto_launch=auto_launch,
+                profile_dir=profile_dir,
+                timeout_s=timeout_s,
+            )
+            return fut.result(timeout=timeout_s + 10.0)
+
+    return _mint_i_token_cdp_sync(
+        action,
+        sitekey,
+        port=port,
+        auto_launch=auto_launch,
+        profile_dir=profile_dir,
+        timeout_s=timeout_s,
+    )
+
+
 def acquire_i_token(
     *,
     i_token=None,
@@ -642,11 +678,7 @@ def assess_headless(
     b_token=None,
     f_token=None,
 ):
-    """Run Step 1 (`POST /_ajax/requestriskscoring/assess`) in Python.
-
-    Returns `(status_code, parsed_json, assess_id, init_ts_ms)`.
-    When accepted by Canva RRS, `parsed_json.get("A") == "B"` and `assess_id == parsed_json.get("F")`.
-    """
+    """Run Step 1 (`POST /_ajax/requestriskscoring/assess`) in Python."""
     cid = cookies.get("__cuid")
     now_ms = int(time.time() * 1000)
     use_init_ts = init_ts_ms if init_ts_ms is not None else (now_ms - 11050)
@@ -671,50 +703,52 @@ def assess_headless(
 
 
 def create_headless(brand, email, cookies, *, role="C", i_token=None, i_token_url=None):
-    """Run the complete 2-step invite flow (`assess` -> `create`) in Python.
-
-    Matches Canva's `PXS.dPj` / `D8p.CB` (modules 681408 / 669155):
-      1. `g = [o4e(B2), Dmi(F1)]` starts concurrently right before `pHp` (`assess`),
-         so `B1` (`assess`) and `B2` (`create`) share the exact same `init_ts_ms` and
-         in-memory DOM/behavioral buffer (`rng` seed), with `mint_ts(B2) = mint_ts(B1) - 2ms`,
-         and both requests carry the identical cached `F1` fingerprint string.
-      2. Calls `POST /_ajax/requestriskscoring/assess` with `(B1, F1, I)` -> `assessId`.
-      3. Calls `POST /_ajax/invitation/brand/invitations/create` with `(B2, F1, assessId)`.
-
-    Returns `(status_code, parsed_body)`.
-    """
+    """Run the complete 2-step invite flow (`assess` -> `create`) in Python."""
     cid = cookies.get("__cuid")
-    use_i = acquire_i_token(i_token=i_token, i_token_url=i_token_url)
+    last_a_status = 500
+    last_a_body = {}
+    assess_id = None
+    b2 = None
+    f_shared = None
 
-    now_ms = int(time.time() * 1000)
-    init_ts_ms = now_ms - 11050
-    seed = random.randrange(1 << 30)
+    max_tries = 1 if i_token else 2
+    for attempt_idx in range(max_tries):
+        if attempt_idx > 0:
+            time.sleep(1.2)
+        use_i = acquire_i_token(i_token=i_token, i_token_url=i_token_url)
 
-    # Shared cached F token (module 421141 caches the promise across assess & create)
-    f_shared = mint_f_token(cid=cid, ts_ms=now_ms - 5, rng=random.Random(seed))
-    # B2 (for create) is initiated ~2ms before B1 (for assess) on the same page state
-    b2 = mint_castle_token(
-        cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms - 2, warm=True, rng=random.Random(seed)
-    )
-    b1 = mint_castle_token(
-        cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True, rng=random.Random(seed)
-    )
+        now_ms = int(time.time() * 1000)
+        init_ts_ms = now_ms - random.randint(10500, 14500)
+        seed = random.randrange(1 << 30)
 
-    a_status, a_body, assess_id, _ = assess_headless(
-        brand,
-        email,
-        cookies,
-        role=role,
-        i_token=use_i,
-        init_ts_ms=init_ts_ms,
-        b_token=b1,
-        f_token=f_shared,
-    )
-    if a_status != 200 or not assess_id:
-        return a_status, {
+        # Shared cached F token (module 421141 caches the promise across assess & create)
+        f_shared = mint_f_token(cid=cid, ts_ms=now_ms - 5, rng=random.Random(seed))
+        # B2 (for create) is initiated ~2ms before B1 (for assess) on the same page state
+        b2 = mint_castle_token(
+            cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms - 2, warm=True, rng=random.Random(seed)
+        )
+        b1 = mint_castle_token(
+            cid=cid, init_ts_ms=init_ts_ms, mint_ts_ms=now_ms, warm=True, rng=random.Random(seed)
+        )
+
+        last_a_status, last_a_body, assess_id, _ = assess_headless(
+            brand,
+            email,
+            cookies,
+            role=role,
+            i_token=use_i,
+            init_ts_ms=init_ts_ms,
+            b_token=b1,
+            f_token=f_shared,
+        )
+        if last_a_status == 200 and assess_id:
+            break
+
+    if last_a_status != 200 or not assess_id:
+        return last_a_status, {
             "error": "assess_rejected",
-            "assess_status": a_status,
-            "assess_response": a_body,
+            "assess_status": last_a_status,
+            "assess_response": last_a_body,
         }
 
     create_body = build_create_body(
@@ -740,8 +774,6 @@ def create_headless(brand, email, cookies, *, role="C", i_token=None, i_token_ur
 
 # --- create: browser mints token, plain HTTP sends ------------------------
 
-# Dialog label for each role code; selecting it before Confirm makes the
-# browser mint a token block that matches a payload with that role.
 _ROLE_LABEL = {"B": "Team member", "C": "Team brand designer"}
 
 
@@ -764,7 +796,6 @@ def create(page, ctx, brand, email, role="C", timeout_s=25):
             return
         route.continue_()
 
-    # Start from a clean DOM so a leftover dialog/overlay can't eat the click.
     page.reload(wait_until="domcontentloaded")
     page.wait_for_timeout(4000)
 
@@ -783,9 +814,6 @@ def create(page, ctx, brand, email, role="C", timeout_s=25):
         field.fill(email)
         page.wait_for_timeout(600)
 
-        # Pick the role in the dialog (default is "Team member"). The combobox
-        # is a button[role=combobox][aria-haspopup=listbox]; click it in-page to
-        # dodge overlay pointer-interception, then click the matching option.
         if role_label != "Team member":
             opened = page.evaluate(
                 """() => {
@@ -828,8 +856,6 @@ def create(page, ctx, brand, email, role="C", timeout_s=25):
     if "body" not in captured:
         raise RuntimeError("create request never fired; dialog flow changed")
 
-    # The minted token signs the payload, so the role in the body must already
-    # be what we asked for — never patch it after minting (that triggers RRS).
     minted = json.loads(captured["body"])
     got = [e.get("B") for e in minted.get("A", [])]
     if any(g != role for g in got):
