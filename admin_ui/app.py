@@ -608,10 +608,11 @@ _ADMIN_HTML = """<!DOCTYPE html>
         setInviteResult(null);
         const email = customerEmail.trim().toLowerCase();
         if (!email || !email.includes('@')) return addToast('Vui lòng nhập đúng định dạng email!', 'error');
+        const codeToSend = orderCode.trim() || generateOrderCode();
         setInviteLoading(true);
         try {
           const fd = new URLSearchParams();
-          fd.append('order_code', orderCode.trim());
+          fd.append('order_code', codeToSend);
           fd.append('email', email);
           fd.append('pool', 'canva_default');
           fd.append('attempt', '1');
@@ -622,11 +623,13 @@ _ADMIN_HTML = """<!DOCTYPE html>
             body: fd.toString()
           }).then(r => r.json());
 
-          if (res.worker_tick || res.admission) {
-            setInviteResult({ success: true, text: `Đã gửi lời mời Canva cho khách ${email} (Đơn: ${orderCode})!` });
-            addToast(`Đã gửi lời mời cho đơn ${orderCode}!`, 'success');
+          if (res.status === 'ok' || res.worker_tick || res.admission) {
+            setInviteResult({ success: true, text: `Đã gửi lời mời Canva cho khách ${email} (Đơn: ${codeToSend})!` });
+            addToast(`Đã gửi lời mời cho đơn ${codeToSend}!`, 'success');
             setCustomerEmail('');
-            setOrderCode(generateOrderCode());
+            // Tự động sinh mã đơn mới sẵn sàng cho lượt tiếp theo
+            const nextCode = generateOrderCode();
+            setOrderCode(nextCode);
             loadData(true);
           } else {
             const err = res.detail || res.error || 'Lỗi gửi lời mời';
@@ -1246,9 +1249,22 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
                     <form onSubmit={handleSendInvite} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div>
-                        <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
-                          Mã Đơn Hàng (Order Code):
-                        </label>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>
+                            Mã Đơn Hàng (Order Code):
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newCode = generateOrderCode();
+                              setOrderCode(newCode);
+                              addToast('Đã sinh mã đơn mới: ' + newCode, 'info');
+                            }}
+                            style={{ background: 'none', border: 'none', color: '#818cf8', fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <Icon name="refresh" size={12} /> Đổi mã mới
+                          </button>
+                        </div>
                         <input
                           type="text"
                           value={orderCode}
