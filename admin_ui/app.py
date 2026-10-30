@@ -16,6 +16,7 @@ Enforces v7 operational rules:
 from __future__ import annotations
 
 import json
+import asyncio
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -1031,6 +1032,12 @@ _ADMIN_HTML = """<!DOCTYPE html>
         <span>Tích Hợp API</span>
         <span class="nav-badge" style="background:#10b981; color:#fff;">Ready</span>
       </button>
+
+      <button class="nav-btn" data-tab="telegram" onclick="switchTab('telegram')">
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+        <span>Bot Telegram</span>
+        <span class="nav-badge" id="navBotBadge" style="background:#475569; color:#fff;">Tắt</span>
+      </button>
     </div>
 
     <div class="sidebar-footer">
@@ -1306,6 +1313,118 @@ _ADMIN_HTML = """<!DOCTYPE html>
         </div>
       </section>
 
+      <!-- TAB 6: TELEGRAM BOT MANAGEMENT -->
+      <section id="tab-telegram" class="tab-panel">
+        <div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:24px;">
+          <!-- Left: Config & Control -->
+          <div>
+            <!-- Status & Control Card -->
+            <div class="card" style="margin-bottom:20px;">
+              <div class="card-header">
+                <div class="card-title">🤖 Trạng Thái & Điều Khiển Bot Telegram</div>
+                <div id="botStatusBadge"><span class="status-badge badge-paused">🔴 ĐÃ DỪNG</span></div>
+              </div>
+              <div style="background:var(--card-subtle); padding:16px; border-radius:10px; border:1px solid var(--border); margin-bottom:16px;">
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                  <div>
+                    <div style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">Tên Bot / Username</div>
+                    <div style="font-size:15px; font-weight:700; color:#fff; margin-top:2px;" id="botNameDisplay">Chưa kết nối</div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">Loại Vận Hành</div>
+                    <div style="font-size:13px; font-weight:600; color:#38bdf8;">Long Polling (Pure Async)</div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex; gap:10px;">
+                <button class="btn btn-success" id="btnStartBot" onclick="startTelegramBot()" style="flex:1; justify-content:center;">
+                  🚀 Bật Bot Telegram
+                </button>
+                <button class="btn btn-danger" id="btnStopBot" onclick="stopTelegramBot()" style="flex:1; justify-content:center; display:none;">
+                  ⏹ Dừng Bot
+                </button>
+                <button class="btn btn-outline" onclick="testTelegramToken()" style="justify-content:center;">
+                  ⚡ Kiểm Tra Token
+                </button>
+              </div>
+              <div id="botControlAlert" class="alert"></div>
+            </div>
+
+            <!-- Configuration Form -->
+            <div class="card" style="margin-bottom:0;">
+              <div class="card-header">
+                <div class="card-title">⚙️ Cấu Hình Token & Quyền Admin</div>
+              </div>
+              <form id="telegramConfigForm" onsubmit="event.preventDefault(); saveTelegramConfig();">
+                <div class="form-group">
+                  <label>Telegram Bot Token (Lấy từ @BotFather) *</label>
+                  <div style="position:relative;">
+                    <input type="password" id="inputBotToken" placeholder="vd: 7123456789:AAFlkd8391jksd9213_kdls021" style="padding-right:70px;" />
+                    <button type="button" class="btn btn-outline btn-sm" style="position:absolute; right:6px; top:50%; transform:translateY(-50%); padding:4px 8px; font-size:11px;" onclick="toggleTokenVisibility()">Hiện</button>
+                  </div>
+                  <span style="font-size:11px; color:var(--text-dim); margin-top:4px; display:block;">Token bảo mật cấp bởi @BotFather dùng để điều khiển Bot.</span>
+                </div>
+
+                <div class="form-group">
+                  <label>ID Telegram của Admin (Nhận quyền /admin và thông báo đơn mới)</label>
+                  <input type="text" id="inputAdminIds" placeholder="vd: 123456789, 987654321 (lấy từ @userinfobot)" />
+                  <span style="font-size:11px; color:var(--text-dim); margin-top:4px; display:block;">Có thể nhập nhiều ID, cách nhau bằng dấu phẩy.</span>
+                </div>
+
+                <div style="margin-top:20px;">
+                  <button type="submit" class="btn btn-purple" style="width:100%; justify-content:center;">
+                    💾 Lưu Cấu Hình Bot
+                  </button>
+                </div>
+              </form>
+              <div id="botConfigAlert" class="alert"></div>
+            </div>
+          </div>
+
+          <!-- Right: Instructions & Live Logs -->
+          <div>
+            <!-- Instructions Card -->
+            <div class="card" style="margin-bottom:20px;">
+              <div class="card-header">
+                <div class="card-title">💡 Hướng Dẫn Tạo Bot Telegram (3 Bước)</div>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:14px; font-size:13px; color:#cbd5e1;">
+                <div style="display:flex; gap:12px;">
+                  <div style="background:#3b82f6; color:#fff; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">1</div>
+                  <div>
+                    Mở ứng dụng Telegram, tìm kiếm <strong>@BotFather</strong> (có tích xanh).
+                  </div>
+                </div>
+                <div style="display:flex; gap:12px;">
+                  <div style="background:#3b82f6; color:#fff; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">2</div>
+                  <div>
+                    Gõ lệnh <code>/newbot</code>, sau đó đặt <strong>Tên hiển thị</strong> và <strong>Username</strong> kết thúc bằng chữ <code>bot</code>.
+                  </div>
+                </div>
+                <div style="display:flex; gap:12px;">
+                  <div style="background:#3b82f6; color:#fff; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">3</div>
+                  <div>
+                    Copy chuỗi <strong>HTTP API Token</strong> mà @BotFather gửi, dán vào ô bên trái rồi bấm <strong>Lưu & Bật Bot</strong>!
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live Bot Logs -->
+            <div class="card" style="margin-bottom:0;">
+              <div class="card-header">
+                <div class="card-title">📜 Nhật Ký Hoạt Động Của Bot (Live Logs)</div>
+                <button class="btn btn-outline btn-sm" onclick="loadTelegramLogs()">🔄</button>
+              </div>
+              <div id="botLogsContainer" style="background:#050811; border:1px solid #1e293b; border-radius:8px; padding:12px; height:220px; overflow-y:auto; font-family:monospace; font-size:11px; display:flex; flex-direction:column; gap:6px;">
+                <div style="color:var(--text-dim);">Chưa có nhật ký hoạt động.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 5: API DOCUMENTATION & INTEGRATION HUB -->
       <section id="tab-api" class="tab-panel">
         <!-- Credentials Card -->
@@ -1552,6 +1671,7 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         'import': ['➕ Nạp Cookie Canva & Tự Động Quét Team', 'Dán Cookie để hệ thống tự động bóc tách Brand ID và cấu hình đội'],
         'invites': ['📦 Quản Lý Đơn Hàng & Lời Mời (Invites)', 'Theo dõi trạng thái gửi thư mời và xác nhận vào đội'],
         'api': ['🔌 Cổng Tích Hợp API Ngoài', 'Tài liệu API, API Key và cURL mẫu để kết nối Web Shop / Bot ngoài'],
+        'telegram': ['🤖 Cấu Hình & Quản Lý Bot Telegram', 'Nhập Token Bot Telegram từ @BotFather để kết nối và tự động hóa'],
       };
       if (titles[tabId]) {
         document.getElementById('topbarTitle').textContent = titles[tabId][0];
@@ -1945,7 +2065,163 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ops_paused: opsPaused, reason: 'Admin click toggle' }),
       });
-      await loadDashboard(false);
+      await 
+    // --- Telegram Bot UI Handlers ---
+    async function loadTelegramConfig() {
+      try {
+        const res = await fetch('/admin/telegram/config');
+        const data = await res.json();
+        if (data.bot_token) {
+          document.getElementById('inputBotToken').value = data.bot_token;
+        }
+        if (data.admin_ids) {
+          document.getElementById('inputAdminIds').value = data.admin_ids;
+        }
+
+        const isRunning = data.is_running;
+        const badge = document.getElementById('botStatusBadge');
+        const navBadge = document.getElementById('navBotBadge');
+        const btnStart = document.getElementById('btnStartBot');
+        const btnStop = document.getElementById('btnStopBot');
+        const nameDisp = document.getElementById('botNameDisplay');
+
+        if (isRunning) {
+          badge.innerHTML = '<span class="status-badge badge-ok">🟢 ĐANG CHẠY</span>';
+          navBadge.textContent = 'Bật';
+          navBadge.style.background = '#10b981';
+          btnStart.style.display = 'none';
+          btnStop.style.display = 'flex';
+          const info = data.bot_info || {};
+          nameDisp.innerHTML = `<strong>${esc(info.first_name || 'Bot')}</strong> (<a href="https://t.me/${esc(info.username)}" target="_blank" style="color:#38bdf8;">@${esc(info.username)}</a>)`;
+        } else {
+          badge.innerHTML = '<span class="status-badge badge-paused">🔴 ĐÃ DỪNG</span>';
+          navBadge.textContent = 'Tắt';
+          navBadge.style.background = '#475569';
+          btnStart.style.display = 'flex';
+          btnStop.style.display = 'none';
+          nameDisp.textContent = data.bot_token ? 'Đã cấu hình (Chưa bật)' : 'Chưa kết nối';
+        }
+      } catch (err) {
+        console.error('Lỗi load telegram config:', err);
+      }
+    }
+
+    async function saveTelegramConfig() {
+      const token = document.getElementById('inputBotToken').value.trim();
+      const adminIds = document.getElementById('inputAdminIds').value.trim();
+      const alertBox = document.getElementById('botConfigAlert');
+
+      const fd = new FormData();
+      fd.append('bot_token', token);
+      fd.append('admin_ids', adminIds);
+
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = '⏳ Đang lưu cấu hình...';
+
+      const res = await fetch('/admin/telegram/config', { method: 'POST', body: fd });
+      if (res.ok) {
+        alertBox.className = 'alert show alert-ok';
+        alertBox.textContent = '✅ Đã lưu cấu hình Bot Telegram thành công!';
+        await loadTelegramConfig();
+        setTimeout(() => alertBox.classList.remove('show'), 3000);
+      } else {
+        alertBox.className = 'alert show alert-err';
+        alertBox.textContent = '❌ Lỗi lưu cấu hình.';
+      }
+    }
+
+    async function testTelegramToken() {
+      const token = document.getElementById('inputBotToken').value.trim();
+      const alertBox = document.getElementById('botControlAlert');
+      if (!token) {
+        alert('Vui lòng nhập Token trước khi kiểm tra!');
+        return;
+      }
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = '⏳ Đang kết nối tới máy chủ Telegram kiểm tra Token...';
+
+      const fd = new FormData();
+      fd.append('bot_token', token);
+      const res = await fetch('/admin/telegram/test', { method: 'POST', body: fd });
+      const data = await res.json();
+
+      if (data.success) {
+        const bot = data.bot || {};
+        alertBox.className = 'alert show alert-ok';
+        alertBox.innerHTML = `✅ <strong>Kết nối thành công!</strong> Tên Bot: <strong>${esc(bot.first_name)}</strong> (@${esc(bot.username)}) · ID: ${bot.id}`;
+      } else {
+        alertBox.className = 'alert show alert-err';
+        alertBox.textContent = '❌ Lỗi Token: ' + (data.error || 'Token không hợp lệ.');
+      }
+    }
+
+    async function startTelegramBot() {
+      const token = document.getElementById('inputBotToken').value.trim();
+      const adminIds = document.getElementById('inputAdminIds').value.trim();
+      const alertBox = document.getElementById('botControlAlert');
+
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = '⏳ Đang khởi động Bot Telegram...';
+
+      const fd = new FormData();
+      fd.append('bot_token', token);
+      fd.append('admin_ids', adminIds);
+
+      const res = await fetch('/admin/telegram/start', { method: 'POST', body: fd });
+      const data = await res.json();
+
+      if (data.status === 'ok') {
+        alertBox.className = 'alert show alert-ok';
+        alertBox.textContent = `🚀 Bot Telegram @${data.bot?.username || ''} đã khởi động thành công và sẵn sàng nhận lệnh!`;
+        await loadTelegramConfig();
+        await loadTelegramLogs();
+      } else {
+        alertBox.className = 'alert show alert-err';
+        alertBox.textContent = '❌ Không thể bật bot: ' + (data.error || JSON.stringify(data));
+      }
+    }
+
+    async function stopTelegramBot() {
+      const alertBox = document.getElementById('botControlAlert');
+      const res = await fetch('/admin/telegram/stop', { method: 'POST' });
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = '⏹ Đã dừng Bot Telegram.';
+      await loadTelegramConfig();
+      await loadTelegramLogs();
+      setTimeout(() => alertBox.classList.remove('show'), 3000);
+    }
+
+    async function loadTelegramLogs() {
+      try {
+        const res = await fetch('/admin/telegram/logs');
+        const data = await res.json();
+        const logs = data.logs || [];
+        const box = document.getElementById('botLogsContainer');
+        if (logs.length === 0) {
+          box.innerHTML = '<div style="color:var(--text-dim);">Chưa có nhật ký hoạt động.</div>';
+          return;
+        }
+        box.innerHTML = logs.map(l => {
+          const color = l.type === 'error' ? '#f87171' : (l.type === 'success' ? '#34d399' : '#94a3b8');
+          return `<div><span style="color:#64748b;">[${esc(l.time)}]</span> <span style="color:${color};">${esc(l.text)}</span></div>`;
+        }).join('');
+      } catch (err) {}
+    }
+
+    function toggleTokenVisibility() {
+      const input = document.getElementById('inputBotToken');
+      const btn = event.target;
+      if (input.type === 'password') {
+        input.type = 'text';
+        btn.textContent = 'Ẩn';
+      } else {
+        input.type = 'password';
+        btn.textContent = 'Hiện';
+      }
+    }
+
+    loadDashboard(false);
+    loadTelegramConfig();
     }
 
     async function scanSingleTeam(teamId) {
@@ -2071,8 +2347,297 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
 </html>
 """
 
+
+class TelegramBotEngine:
+    def __init__(self):
+        self.is_running = False
+        self.task: asyncio.Task | None = None
+        self.bot_info: dict | None = None
+        self.token: str = ""
+        self.admin_ids: list[int] = []
+        self.auto_start: bool = True
+        self.logs: list[dict] = []
+        self.user_states: dict[int, str] = {} # chat_id -> state
+
+    def add_log(self, text: str, log_type: str = "info"):
+        from datetime import datetime, timezone
+        now_str = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        self.logs.insert(0, {"time": now_str, "text": text, "type": log_type})
+        if len(self.logs) > 50:
+            self.logs = self.logs[:50]
+
+    async def test_token(self, token: str) -> dict:
+        import httpx
+        clean_token = token.strip()
+        if not clean_token:
+            return {"success": False, "error": "Token không được để trống"}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.get(f"https://api.telegram.org/bot{clean_token}/getMe")
+                data = res.json()
+                if data.get("ok"):
+                    return {"success": True, "bot": data.get("result", {})}
+                return {"success": False, "error": data.get("description", "Token không hợp lệ")}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+    async def start(self, token: str, admin_ids: list[int], conn: sqlite3.Connection):
+        if self.is_running:
+            return {"status": "already_running"}
+        test_res = await self.test_token(token)
+        if not test_res.get("success"):
+            return {"status": "error", "error": test_res.get("error")}
+
+        self.token = token.strip()
+        self.admin_ids = admin_ids
+        self.bot_info = test_res.get("bot", {})
+        self.is_running = True
+        self.add_log(f"Khởi động Bot: @{self.bot_info.get('username')}", "success")
+
+        # Launch polling loop in background
+        self.task = asyncio.create_task(self._poll_loop())
+        return {"status": "ok", "bot": self.bot_info}
+
+    async def stop(self):
+        if not self.is_running:
+            return {"status": "not_running"}
+        self.is_running = False
+        if self.task:
+            self.task.cancel()
+            self.task = None
+        self.add_log("Đã dừng Bot Telegram", "warning")
+        return {"status": "stopped"}
+
+    async def _poll_loop(self):
+        import httpx
+        from app.api.routes import _resolve_db_path
+        from app.db.connection import connect
+        from app.service import invites as invites_svc
+        from app.service.stock import pool_available
+        from worker.runner import run_worker_tick
+        import uuid
+
+        offset = 0
+        client = httpx.AsyncClient(timeout=30.0)
+        self.add_log("Vòng lặp Polling Telegram bắt đầu", "info")
+
+        try:
+            while self.is_running:
+                try:
+                    res = await client.post(
+                        f"https://api.telegram.org/bot{self.token}/getUpdates",
+                        json={"offset": offset, "timeout": 15},
+                    )
+                    data = res.json()
+                    if not data.get("ok"):
+                        await asyncio.sleep(5)
+                        continue
+
+                    updates = data.get("result", [])
+                    for up in updates:
+                        offset = up["update_id"] + 1
+                        msg = up.get("message")
+                        cb = up.get("callback_query")
+
+                        db_path = _resolve_db_path()
+                        conn = connect(db_path)
+
+                        try:
+                            # 1. Handle Inline Button Clicks
+                            if cb:
+                                chat_id = cb["message"]["chat"]["id"]
+                                msg_id = cb["message"]["message_id"]
+                                cb_id = cb["id"]
+                                data_code = cb.get("data", "")
+                                await client.post(f"https://api.telegram.org/bot{self.token}/answerCallbackQuery", json={"callback_query_id": cb_id})
+
+                                if data_code == "btn_stock":
+                                    avail, _ = pool_available(conn, "canva_default")
+                                    await client.post(
+                                        f"https://api.telegram.org/bot{self.token}/sendMessage",
+                                        json={
+                                            "chat_id": chat_id,
+                                            "text": f"📊 <b>KHO GHẾ CANVA HIỆN TẠI</b>\n\n• Ghế trống khả dụng: <b>{avail} ghế</b>\n• Thời gian nhận thư mời: <b>2 - 5 giây</b>",
+                                            "parse_mode": "HTML",
+                                            "reply_markup": {"inline_keyboard": [[{"text": "🚀 Nhận Lời Mời Ngay", "callback_data": "btn_buy"}]]}
+                                        }
+                                    )
+                                elif data_code == "btn_buy":
+                                    avail, _ = pool_available(conn, "canva_default")
+                                    if avail <= 0:
+                                        await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": "❌ Hiện tại hệ thống đang tạm hết ghế trống. Vui lòng quay lại sau ít phút!"})
+                                    else:
+                                        self.user_states[chat_id] = "WAITING_EMAIL"
+                                        await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": "✍️ <b>Vui lòng nhập Email tài khoản Canva</b> của bạn vào tin nhắn tiếp theo:", "parse_mode": "HTML"})
+                                elif data_code == "btn_check":
+                                    self.user_states[chat_id] = "WAITING_ORDER"
+                                    await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": "🔍 Vui lòng nhập <b>Mã đơn hàng</b> (ví dụ: <code>TG_123456</code> hoặc <code>DH_...</code>):", "parse_mode": "HTML"})
+                                elif data_code == "btn_guide":
+                                    await client.post(
+                                        f"https://api.telegram.org/bot{self.token}/sendMessage",
+                                        json={
+                                            "chat_id": chat_id,
+                                            "text": "📖 <b>HƯỚNG DẪN THAM GIA ĐỘI CANVA:</b>\n1. Nhập email tài khoản Canva.\n2. Kiểm tra hộp thư (cả mục Spam) từ Canva.\n3. Bấm <b>'Accept invitation'</b>.\n4. Đổi sang Đội mới trên Canva!",
+                                            "parse_mode": "HTML"
+                                        }
+                                    )
+
+                            # 2. Handle Text Messages
+                            elif msg and "text" in msg:
+                                chat_id = msg["chat"]["id"]
+                                text = msg["text"].strip()
+                                user_name = msg.get("from", {}).get("first_name", "Khách")
+
+                                if text == "/start":
+                                    self.user_states.pop(chat_id, None)
+                                    avail, _ = pool_available(conn, "canva_default")
+                                    welcome = (
+                                        f"Xin chào <b>{user_name}</b>! 👋\n\n"
+                                        f"Chào mừng bạn đến với hệ thống kích hoạt <b>Canva Pro Tự Động</b>.\n"
+                                        f"🟢 <b>Ghế trống khả dụng:</b> <code>{avail} ghế</code>\n\n"
+                                        "<i>Chọn chức năng bên dưới để bắt đầu:</i>"
+                                    )
+                                    kb = {
+                                        "inline_keyboard": [
+                                            [{"text": "🚀 Mua / Nhận Lời Mời Canva Pro", "callback_data": "btn_buy"}],
+                                            [{"text": "🔍 Tra Cứu Đơn", "callback_data": "btn_check"}, {"text": "📦 Kho Ghế", "callback_data": "btn_stock"}],
+                                            [{"text": "📖 Hướng Dẫn Vào Team", "callback_data": "btn_guide"}]
+                                        ]
+                                    }
+                                    await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": welcome, "parse_mode": "HTML", "reply_markup": kb})
+
+                                elif self.user_states.get(chat_id) == "WAITING_EMAIL":
+                                    email = text.lower()
+                                    if "@" not in email or "." not in email:
+                                        await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": "⚠️ Email không hợp lệ. Vui lòng nhập lại email (vd: abc@gmail.com):"})
+                                    else:
+                                        self.user_states.pop(chat_id, None)
+                                        order_code = f"TG_{uuid.uuid4().hex[:8].upper()}"
+                                        self.add_log(f"Khách {user_name} ({chat_id}) yêu cầu mời: {email}", "info")
+                                        try:
+                                            admit_res = invites_svc.admit(conn, order_code=order_code, email=email, pool="canva_default", attempt=1)
+                                            worker_res = run_worker_tick(conn)
+                                            self.add_log(f"Đã xử lý đơn {order_code} cho {email}", "success")
+                                            reply_text = (
+                                                f"🎉 <b>ĐÃ GỬI LỜI MỜI CANVA THÀNH CÔNG!</b>\n\n"
+                                                f"• Mã đơn: <code>{order_code}</code>\n"
+                                                f"• Email nhận: <code>{email}</code>\n\n"
+                                                "👉 Vui lòng mở hòm thư email của bạn (kiểm tra cả mục <b>Spam</b>) và bấm <b>Accept Invitation</b> để vào đội Canva Pro ngay!"
+                                            )
+                                            await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": reply_text, "parse_mode": "HTML"})
+
+                                            # Notify admins
+                                            for aid in self.admin_ids:
+                                                try:
+                                                    await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": aid, "text": f"🔔 <b>Đơn Canva mới qua Telegram:</b>\n• Mã đơn: <code>{order_code}</code>\n• Khách: {user_name}\n• Email: <code>{email}</code>", "parse_mode": "HTML"})
+                                                except Exception:
+                                                    pass
+                                        except Exception as exc:
+                                            self.add_log(f"Lỗi tạo đơn cho {email}: {exc}", "error")
+                                            await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": f"❌ Không thể tạo đơn: {exc}"})
+
+                                elif self.user_states.get(chat_id) == "WAITING_ORDER":
+                                    self.user_states.pop(chat_id, None)
+                                    oc = text.upper()
+                                    detail = invites_svc.get_detail(conn, oc)
+                                    if not detail:
+                                        await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": f"❌ Không tìm thấy đơn hàng: <code>{oc}</code>", "parse_mode": "HTML"})
+                                    else:
+                                        st = detail.get("status")
+                                        await client.post(f"https://api.telegram.org/bot{self.token}/sendMessage", json={"chat_id": chat_id, "text": f"📦 <b>ĐƠN HÀNG: {oc}</b>\n• Email: <code>{detail.get('email')}</code>\n• Trạng thái: <b>{st}</b>\n• Lần gửi: {detail.get('attempt')}/3", "parse_mode": "HTML"})
+
+                        finally:
+                            conn.close()
+
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    self.add_log(f"Lỗi polling: {exc}", "error")
+                    await asyncio.sleep(5)
+        finally:
+            await client.aclose()
+            self.is_running = False
+
+_TELEGRAM_ENGINE = TelegramBotEngine()
+
 def create_admin_app() -> FastAPI:
     admin = FastAPI(title="vhps-canva-admin-ui")
+
+
+    # --- Telegram Bot Management Endpoints ---
+    @admin.get("/admin/telegram/config")
+    async def get_telegram_config(conn: sqlite3.Connection = Depends(get_db)) -> dict:
+        conn.execute("CREATE TABLE IF NOT EXISTS system_config (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)")
+        rows = conn.execute("SELECT key, value FROM system_config").fetchall()
+        cfg = {r["key"]: r["value"] for r in rows}
+
+        bot_token = cfg.get("telegram_bot_token") or os.environ.get("TELEGRAM_BOT_TOKEN", "")
+        admin_ids = cfg.get("telegram_admin_ids") or os.environ.get("ADMIN_TELEGRAM_IDS", "")
+        auto_start = cfg.get("telegram_auto_start", "1") == "1"
+
+        return {
+            "bot_token": bot_token,
+            "admin_ids": admin_ids,
+            "auto_start": auto_start,
+            "is_running": _TELEGRAM_ENGINE.is_running,
+            "bot_info": _TELEGRAM_ENGINE.bot_info,
+        }
+
+    @admin.post("/admin/telegram/config")
+    async def save_telegram_config(
+        bot_token: str = Form(""),
+        admin_ids: str = Form(""),
+        auto_start: bool = Form(True),
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        conn.execute("CREATE TABLE IF NOT EXISTS system_config (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)")
+        now = _now()
+        with write_txn(conn) as txn:
+            for k, v in [
+                ("telegram_bot_token", bot_token.strip()),
+                ("telegram_admin_ids", admin_ids.strip()),
+                ("telegram_auto_start", "1" if auto_start else "0"),
+            ]:
+                txn.execute(
+                    "INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    (k, v, now),
+                )
+        return {"status": "ok"}
+
+    @admin.post("/admin/telegram/test")
+    async def test_telegram_token(bot_token: str = Form(...)) -> dict:
+        return await _TELEGRAM_ENGINE.test_token(bot_token)
+
+    @admin.post("/admin/telegram/start")
+    async def start_telegram_bot(
+        bot_token: str = Form(None),
+        admin_ids: str = Form(""),
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        token = bot_token
+        if not token:
+            row = conn.execute("SELECT value FROM system_config WHERE key = 'telegram_bot_token'").fetchone()
+            if row:
+                token = row[0]
+        if not token:
+            raise HTTPException(status_code=400, detail="Chưa có Telegram Bot Token!")
+
+        a_ids = []
+        for s in admin_ids.replace(",", " ").split():
+            try:
+                a_ids.append(int(s.strip()))
+            except ValueError:
+                pass
+
+        return await _TELEGRAM_ENGINE.start(token, a_ids, conn)
+
+    @admin.post("/admin/telegram/stop")
+    async def stop_telegram_bot() -> dict:
+        return await _TELEGRAM_ENGINE.stop()
+
+    @admin.get("/admin/telegram/logs")
+    async def get_telegram_logs() -> dict:
+        return {"logs": _TELEGRAM_ENGINE.logs, "is_running": _TELEGRAM_ENGINE.is_running}
 
     @admin.get("/admin/config-summary")
     async def get_config_summary() -> dict:

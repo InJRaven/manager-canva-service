@@ -48,3 +48,4 @@ ADMIN_TELEGRAM_IDS=123456789
 * **`/admin`**: Bảng điều khiển quản trị viên:
   * Thống kê tổng số đội, tổng ghế, số ghế trống.
   * Danh sách chi tiết từng đội Canva con kèm tỷ lệ sử dụng ghế.
+

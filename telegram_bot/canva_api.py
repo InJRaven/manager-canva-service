@@ -121,3 +121,4 @@ class CanvaApiClient:
         except Exception as exc:
             logger.error("reinvite error: %s", exc)
             return {"success": False, "error": str(exc)}
+
