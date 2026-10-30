@@ -294,53 +294,78 @@ _ADMIN_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>VHPS Canva Multi-Team — Hệ thống Quản trị Doanh nghiệp</title>
+  <title>VHPS Canva Multi-Team — Hệ thống Quản trị Không Trọng Lực (Antigravity)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg-dark: #090d16;
-      --sidebar-bg: #0d1322;
-      --card-bg: #131b2e;
-      --card-subtle: #18223a;
-      --border: #23314f;
-      --border-subtle: #1c2740;
-      --text: #f1f5f9;
+      --bg-space: #070a13;
+      --bg-gradient: radial-gradient(circle at 10% 20%, rgba(56, 189, 248, 0.08) 0%, transparent 40%),
+                         radial-gradient(circle at 90% 15%, rgba(139, 92, 246, 0.09) 0%, transparent 40%),
+                         radial-gradient(circle at 50% 85%, rgba(16, 185, 129, 0.06) 0%, transparent 50%),
+                         #070a13;
+      --glass-surface: rgba(17, 24, 39, 0.65);
+      --glass-surface-hover: rgba(26, 36, 61, 0.75);
+      --glass-surface-subtle: rgba(15, 23, 42, 0.5);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --glass-border-bright: rgba(255, 255, 255, 0.16);
+      --glass-border-glow: rgba(56, 189, 248, 0.35);
+      
+      --text-main: #f8fafc;
       --text-muted: #94a3b8;
       --text-dim: #64748b;
-      --primary: #3b82f6;
-      --primary-hover: #2563eb;
-      --primary-glow: rgba(59, 130, 246, 0.25);
-      --success: #10b981;
-      --success-glow: rgba(16, 185, 129, 0.2);
-      --warning: #f59e0b;
-      --warning-glow: rgba(245, 158, 11, 0.2);
-      --danger: #ef4444;
-      --danger-glow: rgba(239, 68, 68, 0.2);
-      --purple: #8b5cf6;
-      --cyan: #06b6d4;
+      
+      --cyan: #38bdf8;
+      --blue: #3b82f6;
+      --indigo: #6366f1;
+      --purple: #a855f7;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      
+      --shadow-float: 0 16px 36px -10px rgba(0, 0, 0, 0.6), 0 0 24px -6px rgba(56, 189, 248, 0.08);
+      --shadow-hover: 0 24px 48px -12px rgba(0, 0, 0, 0.8), 0 0 32px -4px rgba(56, 189, 248, 0.25);
+      --shadow-modal: 0 30px 60px -15px rgba(0, 0, 0, 0.85), 0 0 40px rgba(99, 102, 241, 0.2);
     }
+
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      background: var(--bg-dark);
-      color: var(--text);
+      background: var(--bg-gradient);
+      background-attachment: fixed;
+      color: var(--text-main);
       line-height: 1.5;
       display: flex;
       min-height: 100vh;
       overflow-x: hidden;
+      perspective: 1200px;
     }
     code, pre {
       font-family: 'JetBrains Mono', monospace;
     }
 
-    /* Sidebar Layout */
+    /* Ambient Spatial Background Grid */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: 
+        linear-gradient(to right, rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+      background-size: 48px 48px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Antigravity Glass Sidebar */
     .sidebar {
-      width: 260px;
-      background: var(--sidebar-bg);
-      border-right: 1px solid var(--border);
+      width: 268px;
+      background: rgba(10, 15, 29, 0.72);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border-right: 1px solid var(--glass-border);
       display: flex;
       flex-direction: column;
       flex-shrink: 0;
@@ -349,26 +374,32 @@ _ADMIN_HTML = """<!DOCTYPE html>
       bottom: 0;
       left: 0;
       z-index: 100;
+      box-shadow: 4px 0 24px rgba(0, 0, 0, 0.4);
     }
     .brand-section {
       padding: 24px 20px;
-      border-bottom: 1px solid var(--border-subtle);
+      border-bottom: 1px solid var(--glass-border);
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 14px;
     }
     .brand-icon {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
       background: linear-gradient(135deg, #06b6d4, #3b82f6, #8b5cf6);
       display: flex;
       align-items: center;
       justify-content: center;
       font-weight: 800;
-      font-size: 20px;
+      font-size: 21px;
       color: #fff;
-      box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35);
+      box-shadow: 0 8px 20px rgba(56, 189, 248, 0.35);
+      animation: floatLogo 5s ease-in-out infinite;
+    }
+    @keyframes floatLogo {
+      0%, 100% { transform: translateY(0) rotate(0deg); }
+      50% { transform: translateY(-4px) rotate(1.5deg); }
     }
     .brand-text h1 {
       font-size: 15px;
@@ -376,20 +407,25 @@ _ADMIN_HTML = """<!DOCTYPE html>
       margin: 0;
       letter-spacing: -0.3px;
       color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
     .brand-text span {
       font-size: 11px;
       color: #38bdf8;
-      font-weight: 600;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.6px;
+      display: block;
+      margin-top: 1px;
     }
 
     .nav-menu {
-      padding: 18px 12px;
+      padding: 20px 14px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 7px;
       flex-grow: 1;
       overflow-y: auto;
     }
@@ -398,35 +434,37 @@ _ADMIN_HTML = """<!DOCTYPE html>
       text-transform: uppercase;
       color: var(--text-dim);
       font-weight: 700;
-      letter-spacing: 0.6px;
-      padding: 10px 12px 4px;
+      letter-spacing: 0.8px;
+      padding: 12px 12px 4px;
     }
     .nav-btn {
       display: flex;
       align-items: center;
       gap: 12px;
       padding: 11px 14px;
-      border-radius: 9px;
+      border-radius: 10px;
       color: var(--text-muted);
       text-decoration: none;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      transition: all 0.2s ease;
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
       border: 1px solid transparent;
       background: transparent;
       width: 100%;
       text-align: left;
     }
     .nav-btn:hover {
-      background: var(--card-bg);
+      background: rgba(255, 255, 255, 0.04);
       color: #fff;
+      transform: translateX(3px);
     }
     .nav-btn.active {
-      background: rgba(59, 130, 246, 0.15);
-      color: #60a5fa;
-      border-color: rgba(59, 130, 246, 0.3);
+      background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), rgba(99, 102, 241, 0.14));
+      color: #38bdf8;
+      border-color: rgba(56, 189, 248, 0.35);
       font-weight: 700;
+      box-shadow: 0 4px 16px rgba(56, 189, 248, 0.12);
     }
     .nav-btn svg {
       width: 18px;
@@ -435,9 +473,9 @@ _ADMIN_HTML = """<!DOCTYPE html>
     }
     .nav-badge {
       margin-left: auto;
-      background: var(--card-subtle);
-      border: 1px solid var(--border);
-      padding: 2px 7px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid var(--glass-border);
+      padding: 2px 8px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: 700;
@@ -447,189 +485,192 @@ _ADMIN_HTML = """<!DOCTYPE html>
       background: #3b82f6;
       color: #fff;
       border-color: #3b82f6;
+      box-shadow: 0 0 10px rgba(59, 130, 246, 0.5);
     }
 
     .sidebar-footer {
       padding: 16px;
-      border-top: 1px solid var(--border-subtle);
-      background: rgba(13, 19, 34, 0.6);
+      border-top: 1px solid var(--glass-border);
+      background: rgba(10, 15, 29, 0.4);
     }
     .status-pill-card {
-      background: var(--card-bg);
-      border: 1px solid var(--border-subtle);
-      border-radius: 8px;
-      padding: 10px 12px;
+      background: rgba(17, 24, 39, 0.6);
+      border: 1px solid var(--glass-border);
+      border-radius: 10px;
+      padding: 11px 13px;
       font-size: 12px;
+      backdrop-filter: blur(10px);
     }
     .status-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 4px;
+      margin-bottom: 5px;
     }
     .status-row:last-child { margin-bottom: 0; }
     .dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: var(--success);
+      background: var(--emerald);
       display: inline-block;
-      box-shadow: 0 0 8px var(--success);
+      box-shadow: 0 0 10px var(--emerald);
+      animation: pulseDot 2s infinite ease-in-out;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.6; transform: scale(0.85); }
     }
 
-    /* Main Container */
+    /* Main Container with Spatial Layering */
     .main-wrapper {
-      margin-left: 260px;
+      margin-left: 268px;
       flex-grow: 1;
       display: flex;
       flex-direction: column;
       min-width: 0;
+      position: relative;
+      z-index: 10;
     }
     .topbar {
-      height: 68px;
-      background: rgba(13, 19, 34, 0.85);
-      backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
-      padding: 0 32px;
+      height: 72px;
+      background: rgba(10, 15, 29, 0.72);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border-bottom: 1px solid var(--glass-border);
+      padding: 0 36px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       position: sticky;
       top: 0;
       z-index: 90;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
     }
     .page-title h2 {
       font-size: 18px;
       font-weight: 800;
       margin: 0;
       color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
     .page-title p {
       font-size: 12px;
       color: var(--text-muted);
-      margin: 2px 0 0;
+      margin: 3px 0 0;
     }
     .top-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 11px;
     }
 
-    /* Buttons */
+    /* Buttons with Glass & Neon Glow */
     .btn {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 9px 15px;
-      border-radius: 8px;
+      padding: 9px 16px;
+      border-radius: 9px;
       font-size: 13px;
       font-weight: 600;
       border: 1px solid transparent;
       cursor: pointer;
-      transition: all 0.2s ease;
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
       color: #fff;
-      background: var(--primary);
+      background: linear-gradient(135deg, #2563eb, #3b82f6);
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
     }
-    .btn:hover { background: var(--primary-hover); transform: translateY(-1px); }
+    .btn:hover {
+      background: linear-gradient(135deg, #1d4ed8, #2563eb);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(37, 99, 235, 0.45);
+    }
     .btn-outline {
-      background: var(--card-bg);
-      border-color: var(--border);
-      color: var(--text);
+      background: rgba(17, 24, 39, 0.6);
+      border-color: var(--glass-border-bright);
+      color: var(--text-main);
+      box-shadow: none;
+      backdrop-filter: blur(10px);
     }
     .btn-outline:hover {
-      background: var(--card-subtle);
-      border-color: #475569;
+      background: rgba(30, 41, 59, 0.8);
+      border-color: #38bdf8;
+      color: #fff;
+      transform: translateY(-2px);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
     }
-    .btn-success { background: var(--success); }
-    .btn-success:hover { background: #059669; }
-    .btn-danger { background: var(--danger); }
-    .btn-danger:hover { background: #dc2626; }
-    .btn-purple { background: var(--purple); }
-    .btn-purple:hover { background: #7c3aed; }
+    .btn-success {
+      background: linear-gradient(135deg, #059669, #10b981);
+      box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
+    }
+    .btn-success:hover {
+      background: linear-gradient(135deg, #047857, #059669);
+      box-shadow: 0 8px 24px rgba(16, 185, 129, 0.45);
+    }
+    .btn-danger {
+      background: linear-gradient(135deg, #dc2626, #ef4444);
+      box-shadow: 0 4px 14px rgba(239, 68, 68, 0.3);
+    }
+    .btn-danger:hover {
+      background: linear-gradient(135deg, #b91c1c, #dc2626);
+      box-shadow: 0 8px 24px rgba(239, 68, 68, 0.45);
+    }
+    .btn-purple {
+      background: linear-gradient(135deg, #7c3aed, #a855f7);
+      box-shadow: 0 4px 14px rgba(168, 85, 247, 0.3);
+    }
+    .btn-purple:hover {
+      background: linear-gradient(135deg, #6d28d9, #9333ea);
+      box-shadow: 0 8px 24px rgba(168, 85, 247, 0.45);
+    }
     .btn-sm {
-      padding: 6px 11px;
+      padding: 7px 12px;
       font-size: 12px;
-      border-radius: 6px;
+      border-radius: 7px;
     }
 
-    /* Page Content Panels */
+    /* Content Area */
     .content-area {
-      padding: 28px 32px;
+      padding: 32px 36px;
       flex-grow: 1;
     }
     .tab-panel {
       display: none;
-      animation: fadeIn 0.2s ease-in-out;
     }
-    .tab-panel.active { display: block; }
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(4px); }
-      to { opacity: 1; transform: translateY(0); }
+    .tab-panel.active {
+      display: block;
+      animation: panelEntrance 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
-
-    /* KPI Stat Grid */
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-    .kpi-card {
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px 20px;
-      position: relative;
-      overflow: hidden;
-    }
-    .kpi-card::after {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 3px;
-      background: var(--primary);
-      opacity: 0.6;
-    }
-    .kpi-card.green::after { background: var(--success); }
-    .kpi-card.amber::after { background: var(--warning); }
-    .kpi-card.purple::after { background: var(--purple); }
-    .kpi-card.cyan::after { background: var(--cyan); }
-    .kpi-label {
-      font-size: 12px;
-      color: var(--text-muted);
-      font-weight: 600;
-      margin-bottom: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .kpi-val {
-      font-size: 26px;
-      font-weight: 800;
-      color: #fff;
-      line-height: 1.1;
-    }
-    .kpi-sub {
-      font-size: 11px;
-      color: var(--text-dim);
-      margin-top: 6px;
+    @keyframes panelEntrance {
+      from { opacity: 0; transform: translateY(12px) scale(0.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
-    /* Card base */
+    /* Glassmorphism Floating Cards */
     .card {
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 22px;
+      background: var(--glass-surface);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border);
+      border-top: 1px solid var(--glass-border-bright);
+      border-radius: 16px;
+      padding: 24px;
       margin-bottom: 24px;
+      box-shadow: var(--shadow-float);
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .card:hover {
+      box-shadow: var(--shadow-hover);
+      border-color: rgba(255, 255, 255, 0.12);
     }
     .card-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 18px;
+      margin-bottom: 20px;
     }
     .card-title {
       font-size: 16px;
@@ -640,98 +681,175 @@ _ADMIN_HTML = """<!DOCTYPE html>
       gap: 10px;
     }
 
+    /* KPI Grid - Floating Stat Pods */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 18px;
+      margin-bottom: 26px;
+    }
+    .kpi-card {
+      background: var(--glass-surface);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border);
+      border-top: 1px solid var(--glass-border-bright);
+      border-radius: 14px;
+      padding: 20px 22px;
+      position: relative;
+      overflow: hidden;
+      box-shadow: var(--shadow-float);
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .kpi-card:hover {
+      transform: translateY(-4px);
+      box-shadow: var(--shadow-hover);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+    .kpi-card::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, #38bdf8, #818cf8);
+    }
+    .kpi-card.green::after { background: linear-gradient(90deg, #10b981, #34d399); }
+    .kpi-card.amber::after { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+    .kpi-card.purple::after { background: linear-gradient(90deg, #a855f7, #c084fc); }
+    .kpi-card.cyan::after { background: linear-gradient(90deg, #06b6d4, #38bdf8); }
+    .kpi-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .kpi-val {
+      font-size: 28px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.1;
+      letter-spacing: -0.5px;
+    }
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 8px;
+    }
+
     /* Filter & Search Toolbar */
     .toolbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 12px;
-      margin-bottom: 20px;
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 16px;
+      gap: 14px;
+      margin-bottom: 22px;
+      background: var(--glass-surface);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      box-shadow: var(--shadow-float);
     }
     .toolbar-left, .toolbar-right {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 11px;
       flex-wrap: wrap;
     }
     .search-box {
       position: relative;
-      min-width: 280px;
+      min-width: 290px;
     }
     .search-box input {
       width: 100%;
-      background: var(--card-subtle);
-      border: 1px solid var(--border);
+      background: rgba(10, 15, 29, 0.75);
+      border: 1px solid var(--glass-border);
       color: #fff;
-      padding: 8px 12px 8px 34px;
-      border-radius: 7px;
+      padding: 9px 12px 9px 36px;
+      border-radius: 8px;
       font-size: 13px;
+      outline: none;
+      transition: all 0.2s;
+    }
+    .search-box input:focus {
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
     }
     .search-box svg {
       position: absolute;
-      left: 10px;
+      left: 11px;
       top: 50%;
       transform: translateY(-50%);
-      width: 15px;
-      height: 15px;
+      width: 16px;
+      height: 16px;
       color: var(--text-dim);
     }
     select.filter-select {
-      background: var(--card-subtle);
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 8px 12px;
-      border-radius: 7px;
+      background: rgba(10, 15, 29, 0.75);
+      border: 1px solid var(--glass-border);
+      color: var(--text-main);
+      padding: 9px 14px;
+      border-radius: 8px;
       font-size: 13px;
       cursor: pointer;
+      outline: none;
     }
+    select.filter-select:focus { border-color: #38bdf8; }
 
-    /* Teams Grid View */
+    /* Teams Grid View - Floating Pods */
     .teams-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-      gap: 18px;
+      gap: 20px;
     }
     .team-card {
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
-      transition: transform 0.2s, border-color 0.2s;
+      background: var(--glass-surface);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border);
+      border-top: 1px solid var(--glass-border-bright);
+      border-radius: 14px;
+      padding: 22px;
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
       position: relative;
+      box-shadow: var(--shadow-float);
     }
     .team-card:hover {
-      border-color: #3b82f6;
-      transform: translateY(-2px);
+      border-color: rgba(56, 189, 248, 0.45);
+      transform: translateY(-6px);
+      box-shadow: var(--shadow-hover);
     }
     .team-card.paused {
-      opacity: 0.75;
-      border-color: rgba(245, 158, 11, 0.4);
+      opacity: 0.72;
+      border-color: rgba(245, 158, 11, 0.35);
     }
     .team-top {
       display: flex;
       align-items: flex-start;
-      gap: 12px;
-      margin-bottom: 14px;
+      gap: 14px;
+      margin-bottom: 16px;
     }
     .team-avatar {
-      width: 44px;
-      height: 44px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, #1e293b, #334155);
-      border: 1px solid #475569;
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(30, 41, 59, 0.8), rgba(51, 65, 85, 0.8));
+      border: 1px solid var(--glass-border-bright);
       color: #38bdf8;
       display: flex;
       align-items: center;
       justify-content: center;
       font-weight: 800;
-      font-size: 18px;
+      font-size: 19px;
       flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
     }
     .team-meta {
       flex-grow: 1;
@@ -748,74 +866,89 @@ _ADMIN_HTML = """<!DOCTYPE html>
     .team-brand {
       font-size: 12px;
       color: var(--text-muted);
-      margin-top: 3px;
+      margin-top: 4px;
       display: flex;
       align-items: center;
       gap: 6px;
     }
     .team-brand code {
-      background: var(--card-subtle);
-      padding: 1px 6px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid var(--glass-border);
+      padding: 1px 7px;
       border-radius: 4px;
       color: #38bdf8;
       font-size: 11px;
     }
+
     .status-badge {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 3px 8px;
+      gap: 6px;
+      padding: 4px 10px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: 700;
     }
-    .badge-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
-    .badge-paused { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
-    .badge-full { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); }
+    .badge-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); box-shadow: 0 0 10px rgba(16, 185, 129, 0.15); }
+    .badge-paused { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); box-shadow: 0 0 10px rgba(245, 158, 11, 0.15); }
+    .badge-full { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); box-shadow: 0 0 10px rgba(239, 68, 68, 0.15); }
 
-    /* Progress bar */
+    /* Neon Glowing Progress Bars */
     .capacity-bar-wrap {
-      margin: 14px 0 10px;
+      margin: 16px 0 12px;
     }
     .capacity-stats {
       display: flex;
       justify-content: space-between;
       font-size: 12px;
       font-weight: 600;
-      margin-bottom: 6px;
+      margin-bottom: 7px;
     }
     .bar-track {
-      height: 8px;
-      background: #0f172a;
+      height: 9px;
+      background: rgba(10, 15, 29, 0.9);
       border-radius: 999px;
       overflow: hidden;
       display: flex;
+      border: 1px solid rgba(255, 255, 255, 0.05);
     }
-    .bar-members { background: #3b82f6; height: 100%; transition: width 0.3s; }
-    .bar-pending { background: #f59e0b; height: 100%; transition: width 0.3s; }
+    .bar-members {
+      background: linear-gradient(90deg, #38bdf8, #3b82f6);
+      height: 100%;
+      transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+    }
+    .bar-pending {
+      background: linear-gradient(90deg, #f59e0b, #f97316);
+      height: 100%;
+      transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.4);
+    }
 
     .team-details-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding-top: 12px;
-      border-top: 1px solid var(--border-subtle);
+      padding-top: 14px;
+      border-top: 1px solid var(--glass-border);
       font-size: 12px;
       color: var(--text-dim);
     }
     .team-actions {
       display: flex;
-      gap: 6px;
-      margin-top: 14px;
+      gap: 8px;
+      margin-top: 16px;
     }
     .team-actions .btn { flex: 1; justify-content: center; }
 
-    /* Tables */
+    /* Tables in Glass */
     .table-container {
       overflow-x: auto;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--card-bg);
+      border-radius: 12px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-surface);
+      backdrop-filter: blur(20px);
+      box-shadow: var(--shadow-float);
     }
     table {
       width: 100%;
@@ -824,143 +957,150 @@ _ADMIN_HTML = """<!DOCTYPE html>
       text-align: left;
     }
     th {
-      background: var(--sidebar-bg);
+      background: rgba(10, 15, 29, 0.85);
       color: var(--text-muted);
       font-weight: 700;
       font-size: 11px;
       text-transform: uppercase;
-      letter-spacing: 0.5px;
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
+      letter-spacing: 0.6px;
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--glass-border);
     }
     td {
-      padding: 13px 16px;
-      border-bottom: 1px solid var(--border-subtle);
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--glass-border);
       color: #cbd5e1;
     }
     tr:last-child td { border-bottom: none; }
-    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    tr:hover td { background: rgba(255, 255, 255, 0.03); }
 
-    /* Form Styles */
+    /* Form Inputs */
     .form-group {
-      margin-bottom: 16px;
+      margin-bottom: 18px;
     }
     label {
       display: block;
       font-size: 12px;
       font-weight: 600;
       color: #cbd5e1;
-      margin-bottom: 6px;
+      margin-bottom: 7px;
     }
-    input[type="text"], input[type="email"], input[type="number"], textarea {
+    input[type="text"], input[type="email"], input[type="password"], input[type="number"], textarea {
       width: 100%;
-      padding: 10px 14px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #0f172a;
+      padding: 11px 15px;
+      border-radius: 9px;
+      border: 1px solid var(--glass-border);
+      background: rgba(10, 15, 29, 0.8);
       color: #fff;
       font-size: 13px;
       outline: none;
-      transition: border-color 0.2s;
+      transition: all 0.2s;
     }
     input:focus, textarea:focus {
-      border-color: #3b82f6;
-      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
     }
     .alert {
-      padding: 12px 16px;
-      border-radius: 8px;
+      padding: 13px 18px;
+      border-radius: 10px;
       font-size: 13px;
-      margin-top: 14px;
+      margin-top: 16px;
       display: none;
+      backdrop-filter: blur(12px);
     }
-    .alert.show { display: block; }
-    .alert-ok { background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; }
-    .alert-err { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; }
+    .alert.show { display: block; animation: panelEntrance 0.3s ease; }
+    .alert-ok { background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.4); color: #6ee7b7; box-shadow: 0 0 20px rgba(16, 185, 129, 0.15); }
+    .alert-err { background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; box-shadow: 0 0 20px rgba(239, 68, 68, 0.15); }
 
     /* API Documentation Snippet Cards */
     .api-card {
-      background: #0c1220;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 18px;
-      margin-bottom: 18px;
+      background: rgba(12, 18, 34, 0.7);
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+      backdrop-filter: blur(12px);
     }
     .endpoint-badge {
       display: inline-block;
       font-size: 11px;
       font-weight: 800;
-      padding: 3px 8px;
+      padding: 3px 9px;
       border-radius: 5px;
       font-family: monospace;
       margin-right: 8px;
     }
-    .badge-get { background: #0284c7; color: #fff; }
-    .badge-post { background: #059669; color: #fff; }
+    .badge-get { background: #0284c7; color: #fff; box-shadow: 0 0 10px rgba(2, 132, 199, 0.4); }
+    .badge-post { background: #059669; color: #fff; box-shadow: 0 0 10px rgba(5, 150, 105, 0.4); }
     .code-block {
-      background: #050811;
-      border: 1px solid #1e293b;
-      border-radius: 8px;
-      padding: 14px;
+      background: rgba(5, 8, 17, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 9px;
+      padding: 15px;
       color: #38bdf8;
       font-size: 12px;
       overflow-x: auto;
-      margin: 10px 0;
+      margin: 11px 0;
       position: relative;
     }
     .copy-btn {
       position: absolute;
-      top: 8px;
-      right: 8px;
-      background: var(--card-subtle);
-      border: 1px solid var(--border);
+      top: 9px;
+      right: 9px;
+      background: rgba(30, 41, 59, 0.8);
+      border: 1px solid var(--glass-border-bright);
       color: var(--text-muted);
-      border-radius: 5px;
-      padding: 4px 8px;
+      border-radius: 6px;
+      padding: 4px 9px;
       font-size: 11px;
       cursor: pointer;
+      transition: all 0.2s;
     }
-    .copy-btn:hover { color: #fff; background: var(--primary); }
+    .copy-btn:hover { color: #fff; background: var(--blue); }
 
-    /* Modal System */
+    /* Antigravity Spatial Modal */
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.7);
-      backdrop-filter: blur(4px);
+      background: rgba(5, 8, 17, 0.8);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       z-index: 1000;
       display: none;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 24px;
     }
     .modal-backdrop.show { display: flex; }
     .modal {
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 14px;
+      background: rgba(17, 24, 39, 0.92);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1px solid var(--glass-border-bright);
+      border-top: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 18px;
       width: 100%;
-      max-width: 900px;
+      max-width: 920px;
       max-height: 88vh;
       display: flex;
       flex-direction: column;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
-      animation: modalSlide 0.2s ease-out;
+      box-shadow: var(--shadow-modal);
+      animation: modalFloatIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
-    @keyframes modalSlide {
-      from { transform: scale(0.96); opacity: 0; }
-      to { transform: scale(1); opacity: 1; }
+    @keyframes modalFloatIn {
+      from { transform: scale(0.93) translateY(20px); opacity: 0; }
+      to { transform: scale(1) translateY(0); opacity: 1; }
     }
     .modal-header {
-      padding: 18px 24px;
-      border-bottom: 1px solid var(--border);
+      padding: 20px 26px;
+      border-bottom: 1px solid var(--glass-border);
       display: flex;
       align-items: center;
       justify-content: space-between;
     }
     .modal-header h3 {
       margin: 0;
-      font-size: 17px;
+      font-size: 18px;
       font-weight: 800;
       color: #fff;
     }
@@ -968,13 +1108,15 @@ _ADMIN_HTML = """<!DOCTYPE html>
       background: transparent;
       border: none;
       color: var(--text-dim);
-      font-size: 20px;
+      font-size: 22px;
       cursor: pointer;
       padding: 4px;
+      line-height: 1;
+      transition: color 0.2s;
     }
-    .modal-close:hover { color: #fff; }
+    .modal-close:hover { color: #fff; transform: scale(1.1); }
     .modal-body {
-      padding: 24px;
+      padding: 26px;
       overflow-y: auto;
       flex-grow: 1;
     }
@@ -983,9 +1125,9 @@ _ADMIN_HTML = """<!DOCTYPE html>
       .kpi-grid { grid-template-columns: repeat(3, 1fr); }
     }
     @media (max-width: 900px) {
-      .sidebar { width: 70px; }
+      .sidebar { width: 72px; }
       .brand-text, .nav-btn span, .nav-badge, .nav-label, .sidebar-footer { display: none; }
-      .main-wrapper { margin-left: 70px; }
+      .main-wrapper { margin-left: 72px; }
       .kpi-grid { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
@@ -997,7 +1139,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
     <div class="brand-section">
       <div class="brand-icon">C</div>
       <div class="brand-text">
-        <h1>VHPS Canva Pro</h1>
+        <h1>VHPS Canva <span>PRO</span></h1>
         <span>Multi-Team Hub</span>
       </div>
     </div>
@@ -1027,16 +1169,16 @@ _ADMIN_HTML = """<!DOCTYPE html>
         <span class="nav-badge" id="navOrderCount">0</span>
       </button>
 
-      <button class="nav-btn" data-tab="api" onclick="switchTab('api')">
-        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
-        <span>Tích Hợp API</span>
-        <span class="nav-badge" style="background:#10b981; color:#fff;">Ready</span>
-      </button>
-
       <button class="nav-btn" data-tab="telegram" onclick="switchTab('telegram')">
         <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
         <span>Bot Telegram</span>
         <span class="nav-badge" id="navBotBadge" style="background:#475569; color:#fff;">Tắt</span>
+      </button>
+
+      <button class="nav-btn" data-tab="api" onclick="switchTab('api')">
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
+        <span>Tích Hợp API</span>
+        <span class="nav-badge" style="background:#10b981; color:#fff;">Ready</span>
       </button>
     </div>
 
@@ -1117,22 +1259,22 @@ _ADMIN_HTML = """<!DOCTYPE html>
             <div class="bar-members" id="overallBarMembers" style="width:0%;"></div>
             <div class="bar-pending" id="overallBarPending" style="width:0%;"></div>
           </div>
-          <div style="display:flex; gap:20px; font-size:12px; margin-top:10px; color:var(--text-muted);">
-            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#3b82f6; border-radius:2px;"></span> Thành viên đang dùng</div>
-            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#f59e0b; border-radius:2px;"></span> Đang chờ (Pending)</div>
-            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#0f172a; border:1px solid #334155; border-radius:2px;"></span> Ghế trống sẵn sàng</div>
+          <div style="display:flex; gap:20px; font-size:12px; margin-top:12px; color:var(--text-muted);">
+            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#38bdf8; border-radius:2px; box-shadow:0 0 8px rgba(56,189,248,0.5);"></span> Thành viên đang dùng</div>
+            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#f59e0b; border-radius:2px; box-shadow:0 0 8px rgba(245,158,11,0.5);"></span> Đang chờ (Pending)</div>
+            <div style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; background:#0a0f1d; border:1px solid #334155; border-radius:2px;"></span> Ghế trống sẵn sàng</div>
           </div>
         </div>
 
         <!-- Top Teams Overview & Recent Invites Row -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:22px;">
           <!-- Top Teams with Most Free Seats -->
           <div class="card" style="margin-bottom:0;">
             <div class="card-header">
               <div class="card-title">Top Đội Còn Nhiều Ghế Nhất</div>
               <button class="btn btn-outline btn-sm" onclick="switchTab('teams')">Xem Tất Cả Đội →</button>
             </div>
-            <div id="topTeamsContainer" style="display:flex; flex-direction:column; gap:10px;">
+            <div id="topTeamsContainer" style="display:flex; flex-direction:column; gap:11px;">
               <div style="color:var(--text-muted); font-size:13px;">Đang tải danh sách đội...</div>
             </div>
           </div>
@@ -1143,7 +1285,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
               <div class="card-title">Đơn Hàng Gần Đây</div>
               <button class="btn btn-outline btn-sm" onclick="switchTab('invites')">Xem Tất Cả Đơn →</button>
             </div>
-            <div id="recentOrdersContainer" style="display:flex; flex-direction:column; gap:8px;">
+            <div id="recentOrdersContainer" style="display:flex; flex-direction:column; gap:9px;">
               <div style="color:var(--text-muted); font-size:13px;">Đang tải đơn hàng...</div>
             </div>
           </div>
@@ -1152,7 +1294,6 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
       <!-- TAB 2: TEAMS MANAGEMENT (MULTI-TEAM HUB) -->
       <section id="tab-teams" class="tab-panel">
-        <!-- Toolbar for Many Teams -->
         <div class="toolbar">
           <div class="toolbar-left">
             <div class="search-box">
@@ -1173,12 +1314,10 @@ _ADMIN_HTML = """<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- Teams Grid View -->
         <div id="teamsGridContainer" class="teams-grid">
           <div style="color:var(--text-muted); font-size:14px;">Đang tải dữ liệu đội nhóm...</div>
         </div>
 
-        <!-- Teams Table View (Alternative) -->
         <div id="teamsTableContainer" class="table-container" style="display:none;">
           <table>
             <thead>
@@ -1205,13 +1344,12 @@ _ADMIN_HTML = """<!DOCTYPE html>
       <!-- TAB 3: COOKIE IMPORT -->
       <section id="tab-import" class="tab-panel">
         <div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:24px;">
-          <!-- Left: Import Form -->
           <div class="card" style="margin-bottom:0;">
             <div class="card-header">
               <div class="card-title">Nạp Cookie Canva & Tự Động Quét Team</div>
             </div>
-            <p style="font-size:13px; color:var(--text-muted); margin-top:-10px; margin-bottom:18px;">
-              Chỉ cần dán <strong>Raw Cookie</strong> từ Canva. Hệ thống sẽ tự động bóc tách <strong>Brand ID, Tên Đội, Tổng ghế tối đa (Capacity)</strong> và toàn bộ danh sách Member/Pending.
+            <p style="font-size:13px; color:var(--text-muted); margin-top:-10px; margin-bottom:20px;">
+              Chỉ cần dán <strong>Raw Cookie</strong> từ Canva. Hệ thống sẽ tự động bóc tách <strong>Brand ID, Tên Đội, Tổng ghế tối đa (Capacity)</strong> và danh sách Member/Pending.
             </p>
             <form id="quickForm">
               <div class="form-group">
@@ -1230,36 +1368,35 @@ _ADMIN_HTML = """<!DOCTYPE html>
             <div id="quickAlert" class="alert"></div>
           </div>
 
-          <!-- Right: Instructions Card -->
           <div class="card" style="margin-bottom:0;">
             <div class="card-header">
               <div class="card-title">💡 Hướng Dẫn Lấy Cookie Canva (3 Bước)</div>
             </div>
             <div style="display:flex; flex-direction:column; gap:16px; font-size:13px; color:#cbd5e1;">
               <div style="display:flex; gap:12px;">
-                <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">1</div>
+                <div style="background:#3b82f6; color:#fff; width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0; box-shadow:0 0 10px rgba(59,130,246,0.4);">1</div>
                 <div>
                   <strong>Đăng nhập Canva</strong> bằng tài khoản quản lý đội (Owner/Admin) trên trình duyệt máy tính (Chrome/Edge).
                 </div>
               </div>
               <div style="display:flex; gap:12px;">
-                <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">2</div>
+                <div style="background:#3b82f6; color:#fff; width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0; box-shadow:0 0 10px rgba(59,130,246,0.4);">2</div>
                 <div>
                   Nhấn <code>F12</code> mở Developer Tools, chuyển sang tab <strong>Network</strong>, lọc ô tìm kiếm chữ <code>ajax</code> hoặc <code>brands</code> rồi bấm F5 tải lại trang.
                 </div>
               </div>
               <div style="display:flex; gap:12px;">
-                <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">3</div>
+                <div style="background:#3b82f6; color:#fff; width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0; box-shadow:0 0 10px rgba(59,130,246,0.4);">3</div>
                 <div>
                   Bấm vào 1 request bất kỳ, cuộn tới phần <strong>Request Headers</strong>, copy toàn bộ giá trị sau <code>cookie: ...</code> và dán vào ô bên trái!
                 </div>
               </div>
 
-              <div style="background:var(--card-subtle); border-radius:8px; padding:14px; margin-top:8px; border:1px solid var(--border);">
-                <div style="font-weight:700; color:#38bdf8; margin-bottom:6px;">Lợi ích tự động:</div>
+              <div style="background:rgba(15, 23, 42, 0.6); border-radius:10px; padding:15px; margin-top:10px; border:1px solid var(--glass-border);">
+                <div style="font-weight:700; color:#38bdf8; margin-bottom:6px;">Lợi ích tự động hóa:</div>
                 <ul style="margin:0; padding-left:18px; line-height:1.6; color:var(--text-muted);">
                   <li>Không cần gõ email chủ hay tên đội thủ công.</li>
-                  <li>Tự động cập nhật số thành viên hiện tại và số ghế trống.</li>
+                  <li>Tự động quét số thành viên hiện tại và tính toán ghế trống.</li>
                   <li>Tự động mã hóa lưu trữ an toàn bằng khóa AES Fernet.</li>
                 </ul>
               </div>
@@ -1313,22 +1450,21 @@ _ADMIN_HTML = """<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- TAB 6: TELEGRAM BOT MANAGEMENT -->
+      <!-- TAB 5: TELEGRAM BOT MANAGEMENT -->
       <section id="tab-telegram" class="tab-panel">
         <div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:24px;">
           <!-- Left: Config & Control -->
           <div>
-            <!-- Status & Control Card -->
-            <div class="card" style="margin-bottom:20px;">
+            <div class="card" style="margin-bottom:22px;">
               <div class="card-header">
                 <div class="card-title">🤖 Trạng Thái & Điều Khiển Bot Telegram</div>
                 <div id="botStatusBadge"><span class="status-badge badge-paused">🔴 ĐÃ DỪNG</span></div>
               </div>
-              <div style="background:var(--card-subtle); padding:16px; border-radius:10px; border:1px solid var(--border); margin-bottom:16px;">
+              <div style="background:rgba(15, 23, 42, 0.65); padding:16px; border-radius:12px; border:1px solid var(--glass-border); margin-bottom:18px;">
                 <div style="display:flex; align-items:center; justify-content:space-between;">
                   <div>
                     <div style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">Tên Bot / Username</div>
-                    <div style="font-size:15px; font-weight:700; color:#fff; margin-top:2px;" id="botNameDisplay">Chưa kết nối</div>
+                    <div style="font-size:16px; font-weight:700; color:#fff; margin-top:3px;" id="botNameDisplay">Chưa kết nối</div>
                   </div>
                   <div style="text-align:right;">
                     <div style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">Loại Vận Hành</div>
@@ -1337,7 +1473,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
                 </div>
               </div>
 
-              <div style="display:flex; gap:10px;">
+              <div style="display:flex; gap:11px;">
                 <button class="btn btn-success" id="btnStartBot" onclick="startTelegramBot()" style="flex:1; justify-content:center;">
                   🚀 Bật Bot Telegram
                 </button>
@@ -1351,7 +1487,6 @@ _ADMIN_HTML = """<!DOCTYPE html>
               <div id="botControlAlert" class="alert"></div>
             </div>
 
-            <!-- Configuration Form -->
             <div class="card" style="margin-bottom:0;">
               <div class="card-header">
                 <div class="card-title">⚙️ Cấu Hình Token & Quyền Admin</div>
@@ -1360,10 +1495,10 @@ _ADMIN_HTML = """<!DOCTYPE html>
                 <div class="form-group">
                   <label>Telegram Bot Token (Lấy từ @BotFather) *</label>
                   <div style="position:relative;">
-                    <input type="password" id="inputBotToken" placeholder="vd: 7123456789:AAFlkd8391jksd9213_kdls021" style="padding-right:70px;" />
-                    <button type="button" class="btn btn-outline btn-sm" style="position:absolute; right:6px; top:50%; transform:translateY(-50%); padding:4px 8px; font-size:11px;" onclick="toggleTokenVisibility()">Hiện</button>
+                    <input type="password" id="inputBotToken" placeholder="vd: 7123456789:AAFlkd8391jksd9213_kdls021" style="padding-right:72px;" />
+                    <button type="button" class="btn btn-outline btn-sm" style="position:absolute; right:7px; top:50%; transform:translateY(-50%); padding:4px 9px; font-size:11px;" onclick="toggleTokenVisibility()">Hiện</button>
                   </div>
-                  <span style="font-size:11px; color:var(--text-dim); margin-top:4px; display:block;">Token bảo mật cấp bởi @BotFather dùng để điều khiển Bot.</span>
+                  <span style="font-size:11px; color:var(--text-dim); margin-top:4px; display:block;">Token bí mật cấp bởi @BotFather dùng để điều khiển Bot.</span>
                 </div>
 
                 <div class="form-group">
@@ -1372,7 +1507,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
                   <span style="font-size:11px; color:var(--text-dim); margin-top:4px; display:block;">Có thể nhập nhiều ID, cách nhau bằng dấu phẩy.</span>
                 </div>
 
-                <div style="margin-top:20px;">
+                <div style="margin-top:22px;">
                   <button type="submit" class="btn btn-purple" style="width:100%; justify-content:center;">
                     💾 Lưu Cấu Hình Bot
                   </button>
@@ -1384,26 +1519,25 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
           <!-- Right: Instructions & Live Logs -->
           <div>
-            <!-- Instructions Card -->
-            <div class="card" style="margin-bottom:20px;">
+            <div class="card" style="margin-bottom:22px;">
               <div class="card-header">
                 <div class="card-title">💡 Hướng Dẫn Tạo Bot Telegram (3 Bước)</div>
               </div>
               <div style="display:flex; flex-direction:column; gap:14px; font-size:13px; color:#cbd5e1;">
                 <div style="display:flex; gap:12px;">
-                  <div style="background:#3b82f6; color:#fff; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">1</div>
+                  <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">1</div>
                   <div>
                     Mở ứng dụng Telegram, tìm kiếm <strong>@BotFather</strong> (có tích xanh).
                   </div>
                 </div>
                 <div style="display:flex; gap:12px;">
-                  <div style="background:#3b82f6; color:#fff; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">2</div>
+                  <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">2</div>
                   <div>
                     Gõ lệnh <code>/newbot</code>, sau đó đặt <strong>Tên hiển thị</strong> và <strong>Username</strong> kết thúc bằng chữ <code>bot</code>.
                   </div>
                 </div>
                 <div style="display:flex; gap:12px;">
-                  <div style="background:#3b82f6; color:#fff; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">3</div>
+                  <div style="background:#3b82f6; color:#fff; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0;">3</div>
                   <div>
                     Copy chuỗi <strong>HTTP API Token</strong> mà @BotFather gửi, dán vào ô bên trái rồi bấm <strong>Lưu & Bật Bot</strong>!
                   </div>
@@ -1411,13 +1545,12 @@ _ADMIN_HTML = """<!DOCTYPE html>
               </div>
             </div>
 
-            <!-- Live Bot Logs -->
             <div class="card" style="margin-bottom:0;">
               <div class="card-header">
                 <div class="card-title">📜 Nhật Ký Hoạt Động Của Bot (Live Logs)</div>
                 <button class="btn btn-outline btn-sm" onclick="loadTelegramLogs()">🔄</button>
               </div>
-              <div id="botLogsContainer" style="background:#050811; border:1px solid #1e293b; border-radius:8px; padding:12px; height:220px; overflow-y:auto; font-family:monospace; font-size:11px; display:flex; flex-direction:column; gap:6px;">
+              <div id="botLogsContainer" style="background:rgba(5, 8, 17, 0.95); border:1px solid var(--glass-border); border-radius:10px; padding:14px; height:240px; overflow-y:auto; font-family:monospace; font-size:11px; display:flex; flex-direction:column; gap:7px;">
                 <div style="color:var(--text-dim);">Chưa có nhật ký hoạt động.</div>
               </div>
             </div>
@@ -1425,9 +1558,8 @@ _ADMIN_HTML = """<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- TAB 5: API DOCUMENTATION & INTEGRATION HUB -->
+      <!-- TAB 6: API DOCUMENTATION & INTEGRATION HUB -->
       <section id="tab-api" class="tab-panel">
-        <!-- Credentials Card -->
         <div class="card">
           <div class="card-header">
             <div class="card-title">🔑 Thông Tin Tích Hợp API Ngoài</div>
@@ -1439,30 +1571,28 @@ _ADMIN_HTML = """<!DOCTYPE html>
             Sử dụng các thông tin này để đấu nối dịch vụ bán hàng bên ngoài (Shop, Telegram Bot, CRM, n8n, Webhook) với hệ thống Canva:
           </p>
 
-          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:16px; margin-top:16px;">
-            <div style="background:var(--card-subtle); padding:14px; border-radius:8px; border:1px solid var(--border);">
+          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:18px; margin-top:18px;">
+            <div style="background:rgba(15, 23, 42, 0.6); padding:16px; border-radius:10px; border:1px solid var(--glass-border);">
               <div style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">Base URL API</div>
               <div style="font-size:14px; font-weight:700; color:#38bdf8; margin-top:4px;" id="apiBaseUrl">http://127.0.0.1:8080/v1</div>
             </div>
-            <div style="background:var(--card-subtle); padding:14px; border-radius:8px; border:1px solid var(--border); grid-column: span 2;">
+            <div style="background:rgba(15, 23, 42, 0.6); padding:16px; border-radius:10px; border:1px solid var(--glass-border); grid-column: span 2;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <span style="font-size:11px; color:var(--text-dim); text-transform:uppercase; font-weight:700;">API Secret Key (X-API-Key / Bearer)</span>
                 <button class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="copyApiKey()">Sao chép Key</button>
               </div>
-              <div style="font-size:13px; font-family:monospace; color:#34d399; margin-top:4px; word-break:break-all;" id="apiKeyDisplay">
+              <div style="font-size:13px; font-family:monospace; color:#34d399; margin-top:5px; word-break:break-all;" id="apiKeyDisplay">
                 6cd0cfb00a79bb63af6cc9d2a0e5e3b4908eab31064158c751c03b3a39451d72
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Endpoints Documentation -->
         <div class="card">
           <div class="card-header">
             <div class="card-title">📡 Danh Sách API Endpoints Cho Hệ Thống Ngoài</div>
           </div>
 
-          <!-- API 1: Check Stock -->
           <div class="api-card">
             <div>
               <span class="endpoint-badge badge-get">GET</span>
@@ -1478,11 +1608,10 @@ curl -X GET "http://127.0.0.1:8080/v1/stock?pool=canva_default" \
             </div>
             <div style="font-size:11px; color:#94a3b8;">Response JSON (200 OK):</div>
             <div class="code-block" style="color:#a7f3d0;">
-{"available": 16, "as_of": "2026-10-30T03:00:00Z", "inventory_revision": 5}
+{"available": 16, "as_of": "2026-10-30T03:00:00Z", "inventory_revision": 7}
             </div>
           </div>
 
-          <!-- API 2: Create Invite (Order) -->
           <div class="api-card">
             <div>
               <span class="endpoint-badge badge-post">POST</span>
@@ -1505,11 +1634,10 @@ curl -X POST "http://127.0.0.1:8080/v1/invites" \
             </div>
             <div style="font-size:11px; color:#94a3b8;">Response JSON (200 OK):</div>
             <div class="code-block" style="color:#a7f3d0;">
-{"status": "queued", "service_accepted_at": "2026-10-30T03:00:00Z", "accepted_revision": 6, "wait_reason": null}
+{"status": "queued", "service_accepted_at": "2026-10-30T03:00:00Z", "accepted_revision": 8, "wait_reason": null}
             </div>
           </div>
 
-          <!-- API 3: Get Invite Status -->
           <div class="api-card">
             <div>
               <span class="endpoint-badge badge-get">GET</span>
@@ -1525,7 +1653,6 @@ curl -X GET "http://127.0.0.1:8080/v1/invites/DH_1001" \
             </div>
           </div>
 
-          <!-- API 4: List All Teams -->
           <div class="api-card">
             <div>
               <span class="endpoint-badge badge-get">GET</span>
@@ -1552,20 +1679,19 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
       <div class="modal-header">
         <div>
           <h3 id="modalTeamName">Chi Tiết Thành Viên Đội</h3>
-          <div style="font-size:12px; color:var(--text-muted); margin-top:2px;" id="modalTeamSub">Mã Brand: -</div>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:3px;" id="modalTeamSub">Mã Brand: -</div>
         </div>
         <button class="modal-close" onclick="closeRosterModal()">✕</button>
       </div>
       <div class="modal-body">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
           <div style="display:flex; gap:8px;">
             <button class="btn btn-sm btn-outline active" id="modalTabMembersBtn" onclick="switchModalTab('members')">Thành Viên (<span id="modalMembersCount">0</span>)</button>
             <button class="btn btn-sm btn-outline" id="modalTabPendingBtn" onclick="switchModalTab('pending')">Lời Mời Đang Chờ (<span id="modalPendingCount">0</span>)</button>
           </div>
-          <input type="text" id="modalSearchInput" placeholder="Tìm thành viên theo tên, email..." oninput="filterModalRoster()" style="width:240px; padding:6px 10px; font-size:12px;" />
+          <input type="text" id="modalSearchInput" placeholder="Tìm thành viên theo tên, email..." oninput="filterModalRoster()" style="width:240px; padding:7px 11px; font-size:12px;" />
         </div>
 
-        <!-- Members Table -->
         <div id="modalMembersContainer" class="table-container">
           <table>
             <thead>
@@ -1585,7 +1711,6 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
           </table>
         </div>
 
-        <!-- Pending Table -->
         <div id="modalPendingContainer" class="table-container" style="display:none;">
           <table>
             <thead>
@@ -1615,7 +1740,7 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         <form id="modalInviteForm">
           <div class="form-group">
             <label>Mã Đơn Hàng (Order Code) *</label>
-            <input type="text" name="order_code" value="DH_TEST_03" required />
+            <input type="text" name="order_code" value="DH_TEST_04" required />
           </div>
           <div class="form-group">
             <label>Email Khách Hàng *</label>
@@ -1631,7 +1756,7 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
               <input type="number" name="attempt" value="1" required />
             </div>
           </div>
-          <div style="margin-top:10px;">
+          <div style="margin-top:14px;">
             <button type="submit" class="btn btn-success" style="width:100%; justify-content:center; padding:11px;">
               Gửi Lời Mời Ngay
             </button>
@@ -1642,7 +1767,6 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
     </div>
   </div>
 
-  <!-- JavaScript Application Logic -->
   <script>
     let _GLOBAL_TEAMS = [];
     let _GLOBAL_INVITES = [];
@@ -1664,18 +1788,21 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
       const targetBtn = document.querySelector(`.nav-btn[data-tab="${tabId}"]`);
       if (targetBtn) targetBtn.classList.add('active');
 
-      // Update topbar titles
       const titles = {
         'dashboard': ['📊 Tổng Quan Hệ Thống', 'Theo dõi số lượng đội, dung lượng ghế và phân bổ đơn hàng tự động'],
         'teams': ['👥 Quản Lý Đội Canva (Multi-Team Hub)', 'Quản lý toàn bộ danh sách các đội, sức chứa và kiểm tra thành viên'],
         'import': ['➕ Nạp Cookie Canva & Tự Động Quét Team', 'Dán Cookie để hệ thống tự động bóc tách Brand ID và cấu hình đội'],
         'invites': ['📦 Quản Lý Đơn Hàng & Lời Mời (Invites)', 'Theo dõi trạng thái gửi thư mời và xác nhận vào đội'],
-        'api': ['🔌 Cổng Tích Hợp API Ngoài', 'Tài liệu API, API Key và cURL mẫu để kết nối Web Shop / Bot ngoài'],
         'telegram': ['🤖 Cấu Hình & Quản Lý Bot Telegram', 'Nhập Token Bot Telegram từ @BotFather để kết nối và tự động hóa'],
+        'api': ['🔌 Cổng Tích Hợp API Ngoài', 'Tài liệu API, API Key và cURL mẫu để kết nối Web Shop / Bot ngoài'],
       };
       if (titles[tabId]) {
         document.getElementById('topbarTitle').textContent = titles[tabId][0];
         document.getElementById('topbarSub').textContent = titles[tabId][1];
+      }
+      if (tabId === 'telegram') {
+        loadTelegramConfig();
+        loadTelegramLogs();
       }
     }
 
@@ -1694,7 +1821,6 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         _GLOBAL_TEAMS = teamsData.teams || [];
         _GLOBAL_INVITES = invitesData.invites || [];
 
-        // Update API Tab credentials
         if (configData.api_key) {
           document.getElementById('apiKeyDisplay').textContent = configData.api_key;
         }
@@ -1751,14 +1877,13 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
     }
 
     function renderDashboardWidgets() {
-      // 1. Top teams with most free seats
       const sortedTeams = [..._GLOBAL_TEAMS].sort((a, b) => (b.free_seats || 0) - (a.free_seats || 0)).slice(0, 4);
       const topContainer = document.getElementById('topTeamsContainer');
       if (sortedTeams.length === 0) {
         topContainer.innerHTML = '<div style="color:var(--text-muted); font-size:13px;">Chưa có đội nào. Hãy nạp cookie ở Tab ➕ Nạp Cookie Team!</div>';
       } else {
         topContainer.innerHTML = sortedTeams.map(t => `
-          <div style="background:var(--card-subtle); border:1px solid var(--border-subtle); border-radius:8px; padding:10px 14px; display:flex; align-items:center; justify-content:space-between;">
+          <div style="background:rgba(15, 23, 42, 0.65); border:1px solid var(--glass-border); border-radius:10px; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; backdrop-filter:blur(10px);">
             <div>
               <div style="font-weight:700; color:#fff; font-size:14px;">${esc(t.team_name || t.external_team_id)}</div>
               <div style="font-size:11px; color:var(--text-dim); margin-top:2px;">Brand: <code>${esc(t.external_team_id)}</code></div>
@@ -1771,14 +1896,13 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         `).join('');
       }
 
-      // 2. Recent orders
       const recentInvites = _GLOBAL_INVITES.slice(0, 5);
       const ordersContainer = document.getElementById('recentOrdersContainer');
       if (recentInvites.length === 0) {
         ordersContainer.innerHTML = '<div style="color:var(--text-muted); font-size:13px;">Chưa có đơn hàng nào được tạo.</div>';
       } else {
         ordersContainer.innerHTML = recentInvites.map(inv => `
-          <div style="background:var(--card-subtle); border:1px solid var(--border-subtle); border-radius:8px; padding:9px 12px; display:flex; align-items:center; justify-content:space-between; font-size:12px;">
+          <div style="background:rgba(15, 23, 42, 0.65); border:1px solid var(--glass-border); border-radius:10px; padding:10px 14px; display:flex; align-items:center; justify-content:space-between; font-size:12px; backdrop-filter:blur(10px);">
             <div>
               <strong style="color:#fff;">${esc(inv.order_code)}</strong>
               <span style="color:var(--text-muted); margin-left:8px;">${esc(inv.email || inv.email_masked)}</span>
@@ -1793,10 +1917,10 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
 
     function renderInviteBadge(status) {
       if (status === 'joined') return '<span class="status-badge badge-ok">✓ ĐÃ VÀO ĐỘI</span>';
-      if (status === 'invited') return '<span class="status-badge" style="background:rgba(59,130,246,0.2); color:#60a5fa; border:1px solid #3b82f6;">✉ ĐÃ GỬI THƯ MỜI</span>';
+      if (status === 'invited') return '<span class="status-badge" style="background:rgba(59,130,246,0.18); color:#60a5fa; border:1px solid rgba(59,130,246,0.4); box-shadow:0 0 10px rgba(59,130,246,0.2);">✉ ĐÃ GỬI THƯ MỜI</span>';
       if (status === 'failed') return '<span class="status-badge badge-full">✕ THẤT BẠI</span>';
       if (status === 'expired') return '<span class="status-badge badge-paused">HẾT HẠN</span>';
-      return `<span class="status-badge" style="background:#334155; color:#cbd5e1;">${esc(status)}</span>`;
+      return `<span class="status-badge" style="background:rgba(51,65,85,0.6); color:#cbd5e1;">${esc(status)}</span>`;
     }
 
     function renderTeams() {
@@ -1816,7 +1940,6 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         return true;
       });
 
-      // Render Grid
       const grid = document.getElementById('teamsGridContainer');
       if (filtered.length === 0) {
         grid.innerHTML = '<div style="grid-column: 1/-1; color:var(--text-muted); text-align:center; padding:40px;">Không tìm thấy đội nào phù hợp.</div>';
@@ -1843,13 +1966,12 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
                   <div class="team-name" title="${esc(t.team_name)}">${esc(t.team_name || 'Đội chưa đặt tên')}</div>
                   <div class="team-brand">
                     Brand: <code>${esc(t.external_team_id)}</code>
-                    <button class="copy-btn" style="position:static; padding:1px 5px;" onclick="copyText('${esc(t.external_team_id)}')">Copy</button>
+                    <button class="copy-btn" style="position:static; padding:1px 6px;" onclick="copyText('${esc(t.external_team_id)}')">Copy</button>
                   </div>
                 </div>
                 <div>${statusBadge}</div>
               </div>
 
-              <!-- Capacity Progress -->
               <div class="capacity-bar-wrap">
                 <div class="capacity-stats">
                   <span>${mem} thành viên (${Math.round(memPct)}%)</span>
@@ -1878,7 +2000,6 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         }).join('');
       }
 
-      // Render Table
       const tbody = document.getElementById('teamsTableBody');
       tbody.innerHTML = filtered.map(t => `
         <tr>
@@ -1939,7 +2060,7 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
             <td><code style="color:#cbd5e1;">${esc(inv.email || inv.email_masked)}</code></td>
             <td><span style="font-size:12px; color:#38bdf8;">${esc(teamName)}</span></td>
             <td>${renderInviteBadge(inv.status)}</td>
-            <td><span style="font-size:11px; padding:2px 6px; border-radius:4px; background:#1e293b; color:#94a3b8;">${esc(inv.hold_state || '-')}</span></td>
+            <td><span style="font-size:11px; padding:2px 7px; border-radius:4px; background:rgba(30,41,59,0.8); color:#94a3b8; border:1px solid rgba(255,255,255,0.06);">${esc(inv.hold_state || '-')}</span></td>
             <td>${inv.joined_at ? inv.joined_at.slice(0, 19).replace('T', ' ') : '-'}</td>
             <td>${inv.attempt || 1}/3</td>
             <td style="font-size:11px; color:#ef4444; max-width:180px; overflow:hidden; text-overflow:ellipsis;">${esc(inv.failure_reason || inv.last_error || '-')}</td>
@@ -1958,7 +2079,6 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
       renderInvites();
     }
 
-    // Modal Roster
     function openTeamRoster(teamId) {
       const team = _GLOBAL_TEAMS.find(t => t.id === teamId);
       if (!team) return;
@@ -2011,7 +2131,7 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
             <td>${idx + 1}</td>
             <td><strong>${esc(m.display_name || '-')}</strong></td>
             <td><code>${esc(m.email || '-')}</code></td>
-            <td><span class="status-badge" style="background:#1e293b; color:#38bdf8;">${esc(m.role || 'MEMBER')}</span></td>
+            <td><span class="status-badge" style="background:rgba(30,41,59,0.8); color:#38bdf8; border:1px solid rgba(56,189,248,0.3);">${esc(m.role || 'MEMBER')}</span></td>
             <td><code style="font-size:11px; color:#94a3b8;">${esc(m.user_id || '-')}</code></td>
             <td>${m.joined_at ? m.joined_at.slice(0, 19).replace('T', ' ') : '-'}</td>
             <td>${esc(m.order_code || '-')}</td>
@@ -2065,8 +2185,123 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ops_paused: opsPaused, reason: 'Admin click toggle' }),
       });
-      await 
-    // --- Telegram Bot UI Handlers ---
+      await loadDashboard(false);
+    }
+
+    async function scanSingleTeam(teamId) {
+      const btn = event?.target;
+      if (btn) btn.textContent = '⏳...';
+      try {
+        const res = await fetch(`/admin/teams/${teamId}/scan`, { method: 'POST' });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          await loadDashboard(false);
+          if (_CURRENT_MODAL_TEAM && _CURRENT_MODAL_TEAM.id === teamId) {
+            openTeamRoster(teamId);
+          }
+        }
+      } finally {
+        if (btn) btn.textContent = '🔄 Quét';
+      }
+    }
+
+    async function scanAllFromCanva() {
+      const btn = document.getElementById('btnScanAll');
+      btn.textContent = '⏳ Đang quét đồng bộ từ Canva...';
+      btn.disabled = true;
+      try {
+        await fetch('/admin/teams/scan-all', { method: 'POST' });
+        await loadDashboard(false);
+      } finally {
+        btn.textContent = '⚡ Quét Tất Cả Từ Canva';
+        btn.disabled = false;
+      }
+    }
+
+    async function resolveInvite(orderCode, resolution) {
+      if (!confirm(`Xác nhận trạng thái đơn ${orderCode} thành "${resolution}"?`)) return;
+      await fetch(`/admin/invites/${encodeURIComponent(orderCode)}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolution, note: 'Admin xác nhận thủ công' }),
+      });
+      await loadDashboard(false);
+    }
+
+    async function reinviteOrder(orderCode) {
+      const res = await fetch(`/admin/invites/${encodeURIComponent(orderCode)}/reinvite`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        alert(`Đã gửi lại lời mời cho đơn ${orderCode}!`);
+        await loadDashboard(false);
+      } else {
+        alert(`Lỗi gửi lại: ${data.detail || JSON.stringify(data)}`);
+      }
+    }
+
+    function openTestInviteModal() {
+      document.getElementById('inviteModal').classList.add('show');
+    }
+    function closeTestInviteModal() {
+      document.getElementById('inviteModal').classList.remove('show');
+    }
+
+    document.getElementById('modalInviteForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alertBox = document.getElementById('modalInviteAlert');
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = '⏳ Đang tiếp nhận đơn và gửi lời mời lên Canva...';
+      const fd = new FormData(e.target);
+      const res = await fetch('/admin/test-invite', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        alertBox.className = 'alert show alert-err';
+        alertBox.textContent = '❌ Lỗi: ' + (data.detail || JSON.stringify(data));
+        return;
+      }
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = `✅ Thành công! Đã gửi lời mời cho đơn ${fd.get('order_code')}.`;
+      await loadDashboard(false);
+      setTimeout(() => closeTestInviteModal(), 1500);
+    });
+
+    document.getElementById('quickForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alertBox = document.getElementById('quickAlert');
+      alertBox.className = 'alert show alert-ok';
+      alertBox.textContent = '⏳ Đang phân tích Cookie và quét thông tin Team từ Canva...';
+      const fd = new FormData(e.target);
+      const res = await fetch('/admin/sessions/import-form', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        alertBox.className = 'alert show alert-err';
+        alertBox.textContent = '❌ Lỗi nạp Cookie: ' + (data.detail || JSON.stringify(data));
+        return;
+      }
+      const sc = data.team_scan || {};
+      alertBox.className = 'alert show alert-ok';
+      alertBox.innerHTML = `✅ <strong>Nạp thành công!</strong> Đội: <strong>${esc(sc.team_name || data.external_team_id)}</strong> · Tổng ghế: <strong>${sc.capacity_detected ?? '-'}</strong> · Thành viên hiện tại: <strong>${sc.members_count ?? '-'}</strong> · Còn trống: <strong>${sc.free_seats ?? '-'} ghế</strong>`;
+      await loadDashboard(false);
+    });
+
+    function copyText(txt) {
+      navigator.clipboard.writeText(txt);
+      alert('Đã copy: ' + txt);
+    }
+
+    function copyApiKey() {
+      const key = document.getElementById('apiKeyDisplay').textContent.trim();
+      navigator.clipboard.writeText(key);
+      alert('Đã copy API Secret Key!');
+    }
+
+    function copySnippet(btn) {
+      const code = btn.parentElement.textContent.replace('Copy', '').trim();
+      navigator.clipboard.writeText(code);
+      btn.textContent = 'Đã copy!';
+      setTimeout(() => btn.textContent = 'Copy', 1500);
+    }
+
     async function loadTelegramConfig() {
       try {
         const res = await fetch('/admin/telegram/config');
@@ -2220,133 +2455,13 @@ curl -X GET "http://127.0.0.1:8080/v1/teams" \
       }
     }
 
+    // Auto-load
     loadDashboard(false);
     loadTelegramConfig();
-    }
-
-    async function scanSingleTeam(teamId) {
-      const btn = event?.target;
-      if (btn) btn.textContent = '⏳...';
-      try {
-        const res = await fetch(`/admin/teams/${teamId}/scan`, { method: 'POST' });
-        const data = await res.json();
-        if (data.status === 'ok') {
-          await loadDashboard(false);
-          if (_CURRENT_MODAL_TEAM && _CURRENT_MODAL_TEAM.id === teamId) {
-            openTeamRoster(teamId);
-          }
-        }
-      } finally {
-        if (btn) btn.textContent = '🔄 Quét';
-      }
-    }
-
-    async function scanAllFromCanva() {
-      const btn = document.getElementById('btnScanAll');
-      btn.textContent = '⏳ Đang quét đồng bộ từ Canva...';
-      btn.disabled = true;
-      try {
-        await fetch('/admin/teams/scan-all', { method: 'POST' });
-        await loadDashboard(false);
-      } finally {
-        btn.textContent = '⚡ Quét Tất Cả Từ Canva';
-        btn.disabled = false;
-      }
-    }
-
-    async function resolveInvite(orderCode, resolution) {
-      if (!confirm(`Xác nhận trạng thái đơn ${orderCode} thành "${resolution}"?`)) return;
-      await fetch(`/admin/invites/${encodeURIComponent(orderCode)}/resolve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resolution, note: 'Admin xác nhận thủ công' }),
-      });
-      await loadDashboard(false);
-    }
-
-    async function reinviteOrder(orderCode) {
-      const res = await fetch(`/admin/invites/${encodeURIComponent(orderCode)}/reinvite`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok) {
-        alert(`Đã gửi lại lời mời cho đơn ${orderCode}!`);
-        await loadDashboard(false);
-      } else {
-        alert(`Lỗi gửi lại: ${data.detail || JSON.stringify(data)}`);
-      }
-    }
-
-    // Modal Test Invite
-    function openTestInviteModal() {
-      document.getElementById('inviteModal').classList.add('show');
-    }
-    function closeTestInviteModal() {
-      document.getElementById('inviteModal').classList.remove('show');
-    }
-
-    document.getElementById('modalInviteForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const alertBox = document.getElementById('modalInviteAlert');
-      alertBox.className = 'alert show alert-ok';
-      alertBox.textContent = '⏳ Đang tiếp nhận đơn và gửi lời mời lên Canva...';
-      const fd = new FormData(e.target);
-      const res = await fetch('/admin/test-invite', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        alertBox.className = 'alert show alert-err';
-        alertBox.textContent = '❌ Lỗi: ' + (data.detail || JSON.stringify(data));
-        return;
-      }
-      alertBox.className = 'alert show alert-ok';
-      alertBox.textContent = `✅ Thành công! Đã gửi lời mời cho đơn ${fd.get('order_code')}.`;
-      await loadDashboard(false);
-      setTimeout(() => closeTestInviteModal(), 1500);
-    });
-
-    // Form 1: Quick Cookie Import
-    document.getElementById('quickForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const alertBox = document.getElementById('quickAlert');
-      alertBox.className = 'alert show alert-ok';
-      alertBox.textContent = '⏳ Đang phân tích Cookie và quét thông tin Team từ Canva...';
-      const fd = new FormData(e.target);
-      const res = await fetch('/admin/sessions/import-form', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        alertBox.className = 'alert show alert-err';
-        alertBox.textContent = '❌ Lỗi nạp Cookie: ' + (data.detail || JSON.stringify(data));
-        return;
-      }
-      const sc = data.team_scan || {};
-      alertBox.className = 'alert show alert-ok';
-      alertBox.innerHTML = `✅ <strong>Nạp thành công!</strong> Đội: <strong>${esc(sc.team_name || data.external_team_id)}</strong> · Tổng ghế: <strong>${sc.capacity_detected ?? '-'}</strong> · Thành viên hiện tại: <strong>${sc.members_count ?? '-'}</strong> · Còn trống: <strong>${sc.free_seats ?? '-'} ghế</strong>`;
-      await loadDashboard(false);
-    });
-
-    function copyText(txt) {
-      navigator.clipboard.writeText(txt);
-      alert('Đã copy: ' + txt);
-    }
-
-    function copyApiKey() {
-      const key = document.getElementById('apiKeyDisplay').textContent.trim();
-      navigator.clipboard.writeText(key);
-      alert('Đã copy API Secret Key!');
-    }
-
-    function copySnippet(btn) {
-      const code = btn.parentElement.textContent.replace('Copy', '').trim();
-      navigator.clipboard.writeText(code);
-      btn.textContent = 'Đã copy!';
-      setTimeout(() => btn.textContent = 'Copy', 1500);
-    }
-
-    // Auto-load on page start
-    loadDashboard(false);
   </script>
 </body>
 </html>
 """
-
 
 class TelegramBotEngine:
     def __init__(self):
