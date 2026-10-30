@@ -11,3 +11,6 @@ storage_state*.json
 data/
 .env.*
 !.env.example
+
+.agents/
+ui-ux-pro-max-skill/
