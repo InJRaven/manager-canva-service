@@ -471,6 +471,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
       // Roster Modal
       const [rosterModal, setRosterModal] = useState({ open: false, team: null, members: [], loading: false });
+      const [rosterSearch, setRosterSearch] = useState('');
 
       // Telegram
       const [teleConfig, setTeleConfig] = useState({ bot_token: '', admin_ids: '', auto_start: true });
@@ -640,6 +641,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
       const openRoster = async (team) => {
         setRosterModal({ open: true, team, members: [], loading: true });
+        setRosterSearch('');
         try {
           const res = await fetch(`/admin/teams/${team.id}/roster`).then(r => r.json());
           setRosterModal(prev => ({ ...prev, members: res.members || [], loading: false }));
@@ -1808,65 +1810,171 @@ _ADMIN_HTML = """<!DOCTYPE html>
               <div
                 style={{
                   width: '100%',
-                  maxWidth: 760,
+                  maxWidth: 880,
                   background: 'var(--bg-card)',
                   border: '1px solid var(--color-border-bright)',
                   borderRadius: 'var(--radius-lg)',
                   boxShadow: 'var(--shadow-elevated)',
                   display: 'flex',
                   flexDirection: 'column',
-                  maxHeight: '80vh',
+                  maxHeight: '85vh',
                   overflow: 'hidden'
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                {/* Header */}
+                <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-card-subtle)' }}>
                   <div>
-                    <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', margin: 0 }}>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Icon name="teams" size={18} color="#818cf8" />
                       Danh Sách Thành Viên — {rosterModal.team ? rosterModal.team.team_name : 'Canva Team'}
                     </h3>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                      Tổng: {rosterModal.members.length} người • Còn trống: {rosterModal.team ? rosterModal.team.free_seats : 0} ghế
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                      Tổng: <strong style={{ color: '#fff' }}>{rosterModal.members.length}</strong> người • Còn trống: <strong style={{ color: 'var(--color-success)' }}>{rosterModal.team ? rosterModal.team.free_seats : 0}</strong> ghế • Sức chứa: {rosterModal.team ? (rosterModal.team.capacity_detected || rosterModal.team.capacity_override || 50) : 50}
                     </div>
                   </div>
-                  <button onClick={() => setRosterModal(prev => ({ ...prev, open: false }))} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
-                    <Icon name="x" size={18} />
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <button
+                      onClick={async () => {
+                        if (!rosterModal.team) return;
+                        addToast('Đang quét lại thành viên từ Canva...', 'info');
+                        setRosterModal(prev => ({ ...prev, loading: true }));
+                        try {
+                          await fetch('/admin/teams/' + rosterModal.team.id + '/scan', { method: 'POST' });
+                          const res = await fetch('/admin/teams/' + rosterModal.team.id + '/roster').then(r => r.json());
+                          setRosterModal(prev => ({ ...prev, members: res.members || [], loading: false }));
+                          addToast('Đã đồng bộ mới nhất từ Canva!', 'success');
+                          loadData(true);
+                        } catch (e) {
+                          addToast('Lỗi quét: ' + e.message, 'error');
+                          setRosterModal(prev => ({ ...prev, loading: false }));
+                        }
+                      }}
+                      style={{
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--color-border)',
+                        color: 'var(--text-muted)',
+                        padding: '6px 12px',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6
+                      }}
+                    >
+                      <Icon name="refresh" size={13} /> Quét Canva
+                    </button>
+                    <button onClick={() => setRosterModal(prev => ({ ...prev, open: false }))} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 4 }}>
+                      <Icon name="x" size={20} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filter and Search Bar */}
+                <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', gap: 12, alignItems: 'center', background: 'rgba(0,0,0,0.2)' }}>
+                  <div style={{ position: 'relative', flex: 1 }}>
+                    <input
+                      type="text"
+                      placeholder="Tìm theo email, tên hiển thị, vai trò..."
+                      value={rosterSearch}
+                      onChange={(e) => setRosterSearch(e.target.value)}
+                      style={{
+                        width: '100%',
+                        background: 'var(--bg-card-subtle)',
+                        border: '1px solid var(--color-border)',
+                        borderRadius: 'var(--radius-sm)',
+                        padding: '7px 10px 7px 32px',
+                        fontSize: 12,
+                        color: '#fff',
+                        outline: 'none'
+                      }}
+                    />
+                    <div style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)', pointerEvents: 'none' }}>
+                      <Icon name="search" size={14} />
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
+                    Hiển thị {rosterModal.members.filter(m => {
+                      if (!rosterSearch) return true;
+                      const q = rosterSearch.toLowerCase();
+                      return (
+                        (m.email && m.email.toLowerCase().includes(q)) ||
+                        (m.display_name && m.display_name.toLowerCase().includes(q)) ||
+                        (m.role && m.role.toLowerCase().includes(q))
+                      );
+                    }).length} / {rosterModal.members.length} thành viên
+                  </div>
                 </div>
 
                 <div style={{ flex: 1, overflowY: 'auto', padding: '10px 20px' }}>
                   {rosterModal.loading ? (
-                    <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-dim)' }}>Đang tải danh sách thành viên...</div>
+                    <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)' }}>
+                      <div style={{ marginTop: 10 }}>Đang tải danh sách thành viên...</div>
+                    </div>
                   ) : rosterModal.members.length === 0 ? (
-                    <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-dim)' }}>Team chưa có thành viên nào.</div>
+                    <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-dim)' }}>
+                      <Icon name="teams" size={32} color="var(--text-dim)" />
+                      <div style={{ marginTop: 10, fontSize: 13 }}>Team chưa có thành viên nào hoặc chưa đồng bộ dữ liệu.</div>
+                    </div>
                   ) : (
                     <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid var(--color-border)', color: 'var(--text-dim)', fontSize: 11 }}>
-                          <th style={{ padding: '8px' }}>TÊN</th>
-                          <th style={{ padding: '8px' }}>EMAIL</th>
-                          <th style={{ padding: '8px' }}>VAI TRÒ</th>
-                          <th style={{ padding: '8px', textAlign: 'right' }}>THAO TÁC</th>
+                          <th style={{ padding: '10px 8px' }}>TÊN THÀNH VIÊN</th>
+                          <th style={{ padding: '10px 8px' }}>EMAIL LIÊN HỆ</th>
+                          <th style={{ padding: '10px 8px' }}>VAI TRÒ</th>
+                          <th style={{ padding: '10px 8px' }}>NGÀY THAM GIA</th>
+                          <th style={{ padding: '10px 8px', textAlign: 'right' }}>THAO TÁC</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {rosterModal.members.map((m, idx) => {
-                          const isOwner = m.role === 'OWNER' || m.role === 'ADMIN';
+                        {rosterModal.members.filter(m => {
+                          if (!rosterSearch) return true;
+                          const q = rosterSearch.toLowerCase();
+                          return (
+                            (m.email && m.email.toLowerCase().includes(q)) ||
+                            (m.display_name && m.display_name.toLowerCase().includes(q)) ||
+                            (m.role && m.role.toLowerCase().includes(q))
+                          );
+                        }).map((m, idx) => {
+                          const isOwner = m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'A';
                           return (
                             <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                              <td style={{ padding: '10px 8px', fontWeight: 600, color: '#fff' }}>{m.display_name || m.user_id || 'Member'}</td>
-                              <td style={{ padding: '10px 8px', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 11 }}>{m.email}</td>
+                              <td style={{ padding: '10px 8px', fontWeight: 600, color: '#fff' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <div style={{ width: 24, height: 24, borderRadius: '50%', background: isOwner ? 'rgba(99,102,241,0.2)' : 'rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: isOwner ? '#818cf8' : 'var(--text-muted)' }}>
+                                    {(m.display_name || m.email || 'U')[0].toUpperCase()}
+                                  </div>
+                                  <div>
+                                    {m.display_name || 'Thành viên Canva'}
+                                    {m.order_code && (
+                                      <span style={{ marginLeft: 6, fontSize: 10, background: 'rgba(255,255,255,0.06)', padding: '1px 5px', borderRadius: 3, color: 'var(--text-dim)', fontFamily: 'JetBrains Mono' }}>
+                                        {m.order_code}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                              <td style={{ padding: '10px 8px', color: 'var(--text-muted)', fontFamily: 'JetBrains Mono', fontSize: 11 }}>
+                                <span style={{ cursor: 'pointer' }} onClick={() => { navigator.clipboard.writeText(m.email); addToast('Đã sao chép email!', 'info'); }}>
+                                  {m.email}
+                                </span>
+                              </td>
                               <td style={{ padding: '10px 8px' }}>
                                 <span style={{
                                   fontSize: 10,
                                   fontWeight: 700,
-                                  padding: '2px 6px',
+                                  padding: '2px 7px',
                                   borderRadius: 4,
-                                  background: isOwner ? 'var(--color-primary-light)' : 'rgba(255,255,255,0.06)',
-                                  color: isOwner ? '#818cf8' : 'var(--text-dim)'
+                                  background: isOwner ? 'var(--color-primary-light)' : (m.role === 'DESIGNER' || m.role === 'C') ? 'rgba(56,189,248,0.15)' : 'rgba(255,255,255,0.06)',
+                                  color: isOwner ? '#818cf8' : (m.role === 'DESIGNER' || m.role === 'C') ? '#38bdf8' : 'var(--text-dim)'
                                 }}>
                                   {m.role || 'MEMBER'}
                                 </span>
+                              </td>
+                              <td style={{ padding: '10px 8px', color: 'var(--text-dim)', fontSize: 11 }}>
+                                {m.joined_at ? m.joined_at.slice(0, 16).replace('T', ' ') : '—'}
                               </td>
                               <td style={{ padding: '10px 8px', textAlign: 'right' }}>
                                 {!isOwner && (
@@ -3355,6 +3463,134 @@ def create_admin_app() -> FastAPI:
         status_code = invite_lib.delete(t["external_team_id"], req.email.strip(), cookies)
         _scan_and_cache_team(conn, t)
         return {"status": "ok", "canva_status": status_code}
+
+    @admin.get("/admin/teams/{team_id}/roster")
+    @admin.get("/admin/teams/{team_id}/members")
+    async def get_team_roster(
+        team_id: int,
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        """Return full member roster and free seat metrics for a team."""
+        t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        if t is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+
+        # 1. In-memory cache
+        roster = _TEAM_ROSTER_CACHE.get(team_id)
+        if roster and roster.get("members"):
+            return {
+                "ok": True,
+                "team_id": team_id,
+                "team_name": t["team_name"],
+                "free_seats": team_free_seats(conn, t),
+                "members": roster.get("members", []),
+                "pending": roster.get("pending", []),
+                "synced_at": roster.get("synced_at"),
+            }
+
+        # 2. SQLite team_members table
+        try:
+            member_rows = conn.execute(
+                """
+                SELECT email, user_id, display_name, role, joined_at, first_seen_at, is_initial, order_code
+                  FROM team_members
+                 WHERE team_id = ?
+                 ORDER BY
+                    CASE WHEN role IN ('OWNER', 'A') THEN 1
+                         WHEN role IN ('ADMIN') THEN 2
+                         ELSE 3 END ASC,
+                    joined_at DESC,
+                    email ASC
+                """,
+                (team_id,),
+            ).fetchall()
+        except Exception:
+            member_rows = []
+
+        if member_rows:
+            members_list = [dict(r) for r in member_rows]
+            return {
+                "ok": True,
+                "team_id": team_id,
+                "team_name": t["team_name"],
+                "free_seats": team_free_seats(conn, t),
+                "members": members_list,
+                "synced_at": t["profile_synced_at"],
+            }
+
+        # 3. Live scan if team has brand
+        if t["external_team_id"]:
+            try:
+                roster = _scan_and_cache_team(conn, t)
+                t_after = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+                return {
+                    "ok": True,
+                    "team_id": team_id,
+                    "team_name": t_after["team_name"],
+                    "free_seats": team_free_seats(conn, t_after),
+                    "members": roster.get("members", []),
+                    "pending": roster.get("pending", []),
+                    "synced_at": roster.get("synced_at"),
+                }
+            except Exception as e:
+                logger.warning("Live scan error for roster: %s", e)
+
+        return {
+            "ok": True,
+            "team_id": team_id,
+            "team_name": t["team_name"],
+            "free_seats": team_free_seats(conn, t),
+            "members": [],
+            "synced_at": None,
+        }
+
+    @admin.post("/admin/teams/{team_id}/members/delete")
+    async def delete_team_member(
+        team_id: int,
+        req: DeletePendingRequest,
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        """Revoke an active team member from Canva and update database counts."""
+        t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        if t is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+
+        email_clean = req.email.strip().lower()
+
+        try:
+            with write_txn(conn) as txn:
+                txn.execute(
+                    "DELETE FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
+                    (team_id, email_clean),
+                )
+                cnt_row = txn.execute(
+                    "SELECT COUNT(*) AS c FROM team_members WHERE team_id = ?",
+                    (team_id,),
+                ).fetchone()
+                new_cnt = cnt_row["c"] if cnt_row else 0
+                txn.execute(
+                    "UPDATE teams SET members_count = ?, updated_at = ? WHERE id = ?",
+                    (new_cnt, _now(), team_id),
+                )
+                bump_inventory_revision(txn)
+        except Exception as e:
+            logger.warning("Error deleting member from DB: %s", e)
+
+        if team_id in _TEAM_ROSTER_CACHE:
+            c = _TEAM_ROSTER_CACHE[team_id]
+            if "members" in c:
+                c["members"] = [m for m in c["members"] if (m.get("email") or "").strip().lower() != email_clean]
+
+        if t["external_team_id"] and t["account_id"]:
+            try:
+                from worker.reconcile import _load_account_cookies
+                import invite_lib
+                cookies = _load_account_cookies(conn, int(t["account_id"]))
+                invite_lib.delete(t["external_team_id"], email_clean, cookies)
+            except Exception as e:
+                logger.warning("Canva member delete attempt: %s", e)
+
+        return {"ok": True, "status": "ok", "email": email_clean}
 
     @admin.post("/admin/test-invite")
     async def admin_test_invite(
