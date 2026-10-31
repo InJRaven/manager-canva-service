@@ -13,8 +13,8 @@ services:
     shm_size: "1gb"
     environment:
       - I_TOKEN_API_KEY=${I_TOKEN_API_KEY:-}
-    ports:
-      - "8787:8787"
+    expose:
+      - "8787"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/health"]
       interval: 20s
@@ -25,6 +25,7 @@ services:
   # ---------------------------------------------------------------------------
   # 2. Headless Core & Management REST API (:8080, /v1, API Key / Bearer / HMAC)
   #    100% browserless image (~150MB)
+  #    Only service on the shared `web` network: Caddy -> vhps-canva-api:8080
   # ---------------------------------------------------------------------------
   canva-api:
     build:
@@ -38,14 +39,19 @@ services:
       - CANVA_DB_PATH=/app/data/canva_service.db
       - CANVA_I_TOKEN_URL=${CANVA_I_TOKEN_URL:-http://itoken-server:8787/mint-i}
     volumes:
-      - ./data:/app/data
-      - ./secrets:/app/secrets
-    ports:
-      - "8080:8080"
+      - canva_data:/app/data
+      - ./secrets:/app/secrets:ro
+    expose:
+      - "8080"
+    networks:
+      - default
+      - web
     depends_on:
       itoken-server:
         condition: service_healthy
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    # Trust X-Forwarded-* from Caddy so logs show the real client IP.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080",
+              "--proxy-headers", "--forwarded-allow-ips", "*"]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/v1/healthz"]
       interval: 20s
@@ -68,9 +74,19 @@ services:
       - CANVA_DB_PATH=/app/data/canva_service.db
       - CANVA_I_TOKEN_URL=${CANVA_I_TOKEN_URL:-http://itoken-server:8787/mint-i}
     volumes:
-      - ./data:/app/data
-      - ./secrets:/app/secrets
+      - canva_data:/app/data
+      - ./secrets:/app/secrets:ro
     depends_on:
       itoken-server:
         condition: service_healthy
     command: ["python", "-m", "worker.runner"]
+
+# SQLite lives in a named volume, not a bind mount: canva-api and canva-worker
+# share the DB, and WAL locking is unreliable over Docker Desktop bind mounts.
+volumes:
+  canva_data:
+
+# Shared network from the infra stack (Caddy + cloudflared).
+networks:
+  web:
+    external: true
