@@ -3,7 +3,8 @@
 Reads due events from `app.service.outbox.due_for_delivery`, signs each
 event payload with `CANVA_EVENT_SECRET` using `app.security.hmac_auth.sign`,
 and posts to `BOT_INTERNAL_URL`. Marks delivered on 2xx or schedules
-exponential backoff retry on failure.
+exponential backoff retry on failure. Delivery is skipped while
+`BOT_INTERNAL_URL` is unset.
 """
 
 from __future__ import annotations
@@ -34,7 +35,10 @@ def deliver_due_webhooks(
     now_dt = now or datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
 
-    target_url = bot_url or os.environ.get("BOT_INTERNAL_URL") or "http://vhps-bot:8080/internal/canva/events"
+    target_url = bot_url or os.environ.get("BOT_INTERNAL_URL")
+    if not target_url:
+        # No consumer configured: keep events pending in the outbox until one is.
+        return {"delivered": 0, "failed": 0}
     secret = event_secret or os.environ.get("CANVA_EVENT_SECRET") or _DEFAULT_EVENT_SECRET
 
     parsed_url = httpx.URL(target_url)

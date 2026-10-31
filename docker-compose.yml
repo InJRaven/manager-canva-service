@@ -25,7 +25,7 @@ services:
   # ---------------------------------------------------------------------------
   # 2. Headless Core & Management REST API (:8080, /v1, API Key / Bearer / HMAC)
   #    100% browserless image (~150MB)
-  #    Only service on the shared `web` network: Caddy -> vhps-canva-api:8080
+  #    Joins the shared `web` network: Caddy -> vhps-canva-api:8080
   # ---------------------------------------------------------------------------
   canva-api:
     build:
@@ -43,6 +43,10 @@ services:
       - ./secrets:/app/secrets:ro
     expose:
       - "8080"
+    # Loopback only: Swagger at http://localhost:8080/docs on the host itself,
+    # unreachable from LAN/internet until an admin WebUI exists.
+    ports:
+      - "127.0.0.1:8080:8080"
     networks:
       - default
       - web
@@ -76,6 +80,10 @@ services:
     volumes:
       - canva_data:/app/data
       - ./secrets:/app/secrets:ro
+    # On `web` to POST outbox webhooks to the bot (BOT_INTERNAL_URL).
+    networks:
+      - default
+      - web
     depends_on:
       itoken-server:
         condition: service_healthy
