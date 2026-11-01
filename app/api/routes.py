@@ -1235,7 +1235,10 @@ async def update_team_member_expiration(
 
     new_sub_days = tm["subscription_days"]
     new_mem_exp = tm["membership_expires_at"]
-    joined_at = tm["joined_at"] or now_iso
+    # Members added before the service tracked them may lack joined_at; the
+    # first roster sighting is the closest known join time (and what the admin
+    # UI shows), so "N days from join" must not silently start from today.
+    joined_at = tm["joined_at"] or tm["first_seen_at"] or now_iso
 
     if req.unlimited or (sub_days_input is not None and sub_days_input == 0):
         new_sub_days = None
