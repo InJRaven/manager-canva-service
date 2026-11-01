@@ -48,12 +48,20 @@ def _current_version(conn: sqlite3.Connection) -> int:
 
 def _ensure_timed_membership_columns(conn: sqlite3.Connection) -> None:
     """Idempotently add timed-membership columns (`subscription_days`, `membership_expires_at`)
-    to `order_reservations`, `invites`, and `team_members` on pre-existing databases.
+    to `order_reservations`, `invites`, and `team_members` on pre-existing databases, plus
+    `team_members.customer_name`.
     """
     for table, col_defs in (
         ("order_reservations", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
         ("invites", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
-        ("team_members", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
+        (
+            "team_members",
+            (
+                ("subscription_days", "INTEGER"),
+                ("membership_expires_at", "TEXT"),
+                ("customer_name", "TEXT"),
+            ),
+        ),
     ):
         existing_cols = {
             r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()

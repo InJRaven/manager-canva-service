@@ -87,6 +87,17 @@ class DirectTeamInviteRequest(BaseModel):
     duration_days: int | None = Field(default=None, ge=1)
 
 
+class MemberCustomerUpdateRequest(BaseModel):
+    """POST /v1/teams/{team_id}/members/customer body. Stored locally only."""
+
+    email: str
+    customer_name: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Tên khách hàng để admin nhận biết. Để trống/null = xoá.",
+    )
+
+
 class MemberExpirationUpdateRequest(BaseModel):
     """POST /v1/teams/{team_id}/members/expiration body."""
 

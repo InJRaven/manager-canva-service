@@ -20,6 +20,7 @@ from app.security.session_crypto import (
 )
 from app.service.invites import admit
 from app.service.stock import pool_available
+from app.service import teams as teams_service
 from app.service.teams import _scan_and_cache_team, mask_email
 from sheets.cookie_parser import (
     CookieValidationError,
@@ -1000,3 +1001,74 @@ def test_timed_membership_api_endpoints_extend_expiring_and_sweep(admin_client, 
     assert trial_resp.json()["membership_expires_at"] is not None
     assert admin_client.get("/v1/members/expiring?within_days=10").json()["count"] == 1
 
+
+
+def test_member_customer_name_set_listed_and_preserved_on_upsert(admin_client, conn):
+    """`/v1/teams/{team_id}/members/customer` stores a local label that the roster returns
+    and that a roster re-scan upsert does not overwrite."""
+    acc_id = import_account_session(
+        conn,
+        label="acc-cust",
+        owner_email="owner@example.com",
+        raw_cookie="CAZ=caz_cust; __cuid=0123456789abcdef0123456789abcdef",
+    )["account_id"]
+    with write_txn(conn) as txn:
+        team_id = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 members_count, pending_count, sheet_enabled, ops_paused, health, profile_synced_at)
+            VALUES (?, 'B_CUST', 'Cust Team', 'PRO', 10, 1, 0, 1, 0, 'ok', ?)
+            """,
+            (acc_id, NOW_ISO),
+        ).lastrowid
+        txn.execute(
+            """
+            INSERT INTO team_members (team_id, email, display_name, role, first_seen_at, updated_at)
+            VALUES (?, 'buyer@example.com', 'Canva Nick', 'C', ?, ?)
+            """,
+            (team_id, NOW_ISO, NOW_ISO),
+        )
+    # The roster scan cache is module-global; drop entries left by other tests.
+    teams_service._TEAM_ROSTER_CACHE.pop(team_id, None)
+
+    resp = admin_client.post(
+        f"/v1/teams/{team_id}/members/customer",
+        json={"email": " Buyer@Example.com ", "customer_name": "  Nguyễn Văn A  "},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["customer_name"] == "Nguyễn Văn A"
+
+    roster = admin_client.get(f"/v1/teams/{team_id}/roster").json()
+    assert roster["members"][0]["customer_name"] == "Nguyễn Văn A"
+
+    # A scan-style upsert (as worker/reconcile does) must keep the local label.
+    with write_txn(conn) as txn:
+        txn.execute(
+            """
+            INSERT INTO team_members (team_id, email, display_name, role, first_seen_at, updated_at)
+            VALUES (?, 'buyer@example.com', 'New Nick', 'C', ?, ?)
+            ON CONFLICT(team_id, email) DO UPDATE SET
+                display_name = excluded.display_name, updated_at = excluded.updated_at
+            """,
+            (team_id, NOW_ISO, NOW_ISO),
+        )
+    row = conn.execute(
+        "SELECT customer_name FROM team_members WHERE team_id = ? AND email = 'buyer@example.com'",
+        (team_id,),
+    ).fetchone()
+    assert row["customer_name"] == "Nguyễn Văn A"
+
+    assert (
+        admin_client.post(
+            f"/v1/teams/{team_id}/members/customer",
+            json={"email": "nobody@example.com", "customer_name": "X"},
+        ).status_code
+        == 404
+    )
+
+    cleared = admin_client.post(
+        f"/v1/teams/{team_id}/members/customer",
+        json={"email": "buyer@example.com", "customer_name": ""},
+    )
+    assert cleared.json()["customer_name"] is None

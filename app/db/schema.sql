@@ -275,6 +275,7 @@ CREATE TABLE IF NOT EXISTS team_members (
   order_code TEXT,
   subscription_days INTEGER,
   membership_expires_at TEXT,
+  customer_name TEXT,  -- admin-entered label for who this seat belongs to; never sent to Canva
   updated_at TEXT,
   PRIMARY KEY (team_id, email)
 );

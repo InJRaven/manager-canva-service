@@ -42,6 +42,7 @@ from app.schemas.api import (
     InviteCreateResponse,
     InviteDetailResponse,
     ManualResolveRequest,
+    MemberCustomerUpdateRequest,
     MemberExpirationUpdateRequest,
     OpsPauseRequest,
     OrderExtendRequest,
@@ -770,7 +771,24 @@ async def get_team_roster(
     scan: bool = Query(default=False),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    """Return full member roster (`email`, `user_id`, `display_name`, `role`, `joined_at`, `order_code`) and `pending` invitations."""
+    """Return full member roster (`email`, `user_id`, `display_name`, `customer_name`, `role`, `joined_at`, `order_code`) and `pending` invitations."""
+    result = _get_team_roster(conn, team_id, scan)
+    # Roster usually comes from the scan cache, which has no admin-entered
+    # fields; overlay customer_name from team_members.
+    names = {
+        r["email"].strip().lower(): r["customer_name"]
+        for r in conn.execute(
+            "SELECT email, customer_name FROM team_members WHERE team_id = ?", (team_id,)
+        ).fetchall()
+    }
+    result["members"] = [
+        {**m, "customer_name": names.get(str(m.get("email") or "").strip().lower())}
+        for m in result["members"]
+    ]
+    return result
+
+
+def _get_team_roster(conn: sqlite3.Connection, team_id: int, scan: bool) -> dict:
     t = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
     if t is None:
         raise HTTPException(status_code=404, detail="team_not_found")
@@ -1202,6 +1220,29 @@ async def remove_team_member_endpoint(
         "members_count": len(roster["members"]),
         "free_seats": team_free_seats(conn, t_after),
     }
+
+
+@router.post("/teams/{team_id}/members/customer", tags=["Teams & Members"])
+async def update_team_member_customer(
+    team_id: int,
+    req: MemberCustomerUpdateRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Set the admin-facing customer name for a member. Local only; Canva is not touched."""
+    email_norm = str(req.email).strip().lower()
+    name = (req.customer_name or "").strip() or None
+    with write_txn(conn) as txn:
+        cur = txn.execute(
+            """
+            UPDATE team_members
+               SET customer_name = ?, updated_at = ?
+             WHERE team_id = ? AND LOWER(TRIM(email)) = ?
+            """,
+            (name, datetime.now(timezone.utc).isoformat(), team_id, email_norm),
+        )
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="member_not_found")
+    return {"status": "ok", "team_id": team_id, "email": email_norm, "customer_name": name}
 
 
 @router.post("/teams/{team_id}/members/expiration", tags=["Teams & Members"])
