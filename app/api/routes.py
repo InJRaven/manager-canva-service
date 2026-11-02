@@ -773,16 +773,19 @@ async def get_team_roster(
 ) -> dict:
     """Return full member roster (`email`, `user_id`, `display_name`, `customer_name`, `role`, `joined_at`, `order_code`) and `pending` invitations."""
     result = _get_team_roster(conn, team_id, scan)
-    # Roster usually comes from the scan cache, which has no admin-entered
-    # fields; overlay customer_name from team_members.
-    names = {
-        r["email"].strip().lower(): r["customer_name"]
+    # Roster usually comes from the scan cache, which goes stale as soon as an
+    # admin edits a member (expiry, customer name). Overlay the locally-owned
+    # fields from team_members so edits show up without a re-scan.
+    local_fields = ("customer_name", "subscription_days", "membership_expires_at")
+    local = {
+        r["email"].strip().lower(): {f: r[f] for f in local_fields}
         for r in conn.execute(
-            "SELECT email, customer_name FROM team_members WHERE team_id = ?", (team_id,)
+            f"SELECT email, {', '.join(local_fields)} FROM team_members WHERE team_id = ?",
+            (team_id,),
         ).fetchall()
     }
     result["members"] = [
-        {**m, "customer_name": names.get(str(m.get("email") or "").strip().lower())}
+        {**m, **local.get(str(m.get("email") or "").strip().lower(), {"customer_name": None})}
         for m in result["members"]
     ]
     return result

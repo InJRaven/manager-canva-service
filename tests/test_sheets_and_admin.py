@@ -1074,6 +1074,60 @@ def test_member_customer_name_set_listed_and_preserved_on_upsert(admin_client, c
     assert cleared.json()["customer_name"] is None
 
 
+def test_roster_reflects_expiration_edit_without_rescan(admin_client, conn):
+    """Editing a member's expiry must show in the roster even when the roster is
+    served from a scan cache populated before the edit."""
+    acc_id = import_account_session(
+        conn,
+        label="acc-exp-cache",
+        owner_email="owner@example.com",
+        raw_cookie="CAZ=caz_expc; __cuid=0123456789abcdef0123456789abcdef",
+    )["account_id"]
+    with write_txn(conn) as txn:
+        team_id = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 members_count, pending_count, sheet_enabled, ops_paused, health, profile_synced_at)
+            VALUES (?, 'B_EXPC', 'Exp Team', 'PRO', 10, 1, 0, 1, 0, 'ok', ?)
+            """,
+            (acc_id, NOW_ISO),
+        ).lastrowid
+        txn.execute(
+            """
+            INSERT INTO team_members (team_id, email, display_name, role, joined_at, first_seen_at, updated_at)
+            VALUES (?, 'buyer@example.com', 'Nick', 'C', ?, ?, ?)
+            """,
+            (team_id, NOW_ISO, NOW_ISO, NOW_ISO),
+        )
+    # Simulate a roster cached by an earlier scan, before any expiry was set.
+    teams_service._TEAM_ROSTER_CACHE[team_id] = {
+        "members": [
+            {
+                "email": "buyer@example.com",
+                "role": "C",
+                "joined_at": NOW_ISO,
+                "subscription_days": None,
+                "membership_expires_at": None,
+            }
+        ],
+        "pending": [],
+        "synced_at": NOW_ISO,
+    }
+    try:
+        resp = admin_client.post(
+            f"/v1/teams/{team_id}/members/expiration",
+            json={"email": "buyer@example.com", "subscription_days": 30},
+        )
+        assert resp.status_code == 200
+
+        member = admin_client.get(f"/v1/teams/{team_id}/roster").json()["members"][0]
+        assert member["subscription_days"] == 30
+        assert member["membership_expires_at"] is not None
+    finally:
+        teams_service._TEAM_ROSTER_CACHE.pop(team_id, None)
+
+
 def test_invite_subscription_days_zero_means_unlimited_despite_default(
     admin_client, conn, monkeypatch
 ):
