@@ -342,3 +342,45 @@ def test_webhook_dispatcher_signs_and_marks_delivered_or_retries(conn):
     assert len(received_requests) == 1
     assert outbox.due_for_delivery(conn, datetime.now(timezone.utc).isoformat()) == []
 
+
+
+def test_sync_team_members_takes_later_canva_join_as_rejoin(conn):
+    """A member who left and rejoined gets Canva's newer join date; an expiry
+    derived from the old join moves with it, while an earlier Canva date still
+    backfills."""
+    from app.service.invites import compute_membership_expires_at
+    from worker.reconcile import sync_team_members_in_txn
+
+    team_id = _seed_team(conn)
+    old_join = "2026-10-30T08:00:00+00:00"
+    new_join = "2026-11-02T08:00:00+00:00"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with write_txn(conn) as txn:
+        txn.execute(
+            """
+            INSERT INTO team_members (team_id, email, role, joined_at, first_seen_at,
+                                      subscription_days, membership_expires_at, updated_at)
+            VALUES (?, 'back@example.com', 'C', ?, ?, 30, ?, ?)
+            """,
+            (team_id, old_join, old_join, compute_membership_expires_at(old_join, 30), now_iso),
+        )
+
+    with write_txn(conn) as txn:
+        sync_team_members_in_txn(
+            txn, team_id, [{"email": "back@example.com", "role": "C", "joined_at": new_join}], now_iso
+        )
+    row = conn.execute(
+        "SELECT joined_at, membership_expires_at FROM team_members WHERE email = 'back@example.com'"
+    ).fetchone()
+    assert row["joined_at"] == new_join
+    assert row["membership_expires_at"] == compute_membership_expires_at(new_join, 30)
+
+    # An earlier date is a historical backfill and still wins.
+    with write_txn(conn) as txn:
+        sync_team_members_in_txn(
+            txn, team_id, [{"email": "back@example.com", "role": "C", "joined_at": old_join}], now_iso
+        )
+    row = conn.execute(
+        "SELECT joined_at FROM team_members WHERE email = 'back@example.com'"
+    ).fetchone()
+    assert row["joined_at"] == old_join

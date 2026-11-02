@@ -134,11 +134,15 @@ def sync_team_members_in_txn(
         if m_email in existing_map:
             rec = existing_map[m_email]
             prev_j_at = rec.get("joined_at") or inv_j_at
+            rejoined = False
             if canva_j_at and prev_j_at:
                 if inv_sub_days and inv_row and inv_row["invited_at"] and str(canva_j_at) < str(inv_row["invited_at"]):
                     j_at = prev_j_at
                 else:
-                    j_at = canva_j_at if str(canva_j_at) <= str(prev_j_at) else prev_j_at
+                    # Earlier Canva date = historical backfill; later Canva date =
+                    # the member left and joined again (latest ADD event wins).
+                    j_at = canva_j_at
+                    rejoined = str(canva_j_at) > str(prev_j_at)
             else:
                 j_at = (
                     canva_j_at
@@ -149,6 +153,15 @@ def sync_team_members_in_txn(
             init_flag = 0 if j_at else rec.get("is_initial", 0)
             sub_days = inv_sub_days if inv_sub_days is not None else rec.get("subscription_days")
             mem_exp = rec.get("membership_expires_at") or inv_mem_exp
+            # On rejoin, an expiry derived from the old join date moves with it;
+            # a manually chosen date is kept.
+            if (
+                rejoined
+                and sub_days
+                and mem_exp
+                and mem_exp == compute_membership_expires_at(prev_j_at, sub_days)
+            ):
+                mem_exp = compute_membership_expires_at(j_at, sub_days)
             if not mem_exp and sub_days and j_at:
                 mem_exp = compute_membership_expires_at(j_at, sub_days)
             txn.execute(
@@ -188,7 +201,13 @@ def sync_team_members_in_txn(
         else:
             if canva_j_at or inv_j_at:
                 if inv_sub_days and inv_j_at:
-                    j_at = inv_j_at
+                    # Order counts from the invite's join, unless Canva shows a
+                    # later join (member left and came back).
+                    j_at = (
+                        canva_j_at
+                        if canva_j_at and str(canva_j_at) > str(inv_j_at)
+                        else inv_j_at
+                    )
                 else:
                     j_at = canva_j_at or inv_j_at
                 init_flag = 0
