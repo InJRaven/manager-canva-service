@@ -37,12 +37,12 @@ class InviteCreateRequest(BaseModel):
     run_immediately: bool = False
     subscription_days: int | None = Field(
         default=None,
-        ge=1,
-        description="Số ngày sử dụng tính từ lúc user vào team (joined_at). Để trống = vĩnh viễn hoặc theo CANVA_DEFAULT_SUBSCRIPTION_DAYS.",
+        ge=0,
+        description="Số ngày sử dụng tính từ lúc user vào team (joined_at). 0 = vô thời hạn. Để trống = theo CANVA_DEFAULT_SUBSCRIPTION_DAYS (0/trống = vô thời hạn).",
     )
     duration_days: int | None = Field(
         default=None,
-        ge=1,
+        ge=0,
         description="Alias của subscription_days.",
     )
 
@@ -83,8 +83,8 @@ class DirectTeamInviteRequest(BaseModel):
     email: EmailStr
     order_code: str | None = None
     role: str = "B"
-    subscription_days: int | None = Field(default=None, ge=1)
-    duration_days: int | None = Field(default=None, ge=1)
+    subscription_days: int | None = Field(default=None, ge=0)
+    duration_days: int | None = Field(default=None, ge=0)
 
 
 class MemberCustomerUpdateRequest(BaseModel):

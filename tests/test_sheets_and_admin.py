@@ -1072,3 +1072,21 @@ def test_member_customer_name_set_listed_and_preserved_on_upsert(admin_client, c
         json={"email": "buyer@example.com", "customer_name": ""},
     )
     assert cleared.json()["customer_name"] is None
+
+
+def test_invite_subscription_days_zero_means_unlimited_despite_default(
+    admin_client, conn, monkeypatch
+):
+    """`subscription_days=0` must be accepted and mean unlimited, even when
+    CANVA_DEFAULT_SUBSCRIPTION_DAYS would otherwise apply."""
+    monkeypatch.setenv("CANVA_DEFAULT_SUBSCRIPTION_DAYS", "30")
+    payload = {"order_code": "ORD-UNLIM", "email": "unlim@example.com", "attempt": 1, "pool": "PRO"}
+
+    resp = admin_client.post("/v1/invites", json={**payload, "subscription_days": 0})
+    assert resp.status_code == 200
+    assert resp.json()["subscription_days"] is None
+
+    resp_default = admin_client.post(
+        "/v1/invites", json={**payload, "order_code": "ORD-DEF", "email": "def@example.com"}
+    )
+    assert resp_default.json()["subscription_days"] == 30
