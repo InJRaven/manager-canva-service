@@ -1255,3 +1255,19 @@ def test_membership_history_tracks_invite_join_expiry_and_api_filters(conn, admi
     assert [i["action"] for i in after_join["items"]] == ["expired_kicked"]
 
     assert admin_client.get("/v1/history", params={"action": "bogus"}).status_code == 400
+
+
+def test_membership_history_delete_by_ids_and_all(conn, admin_client):
+    from app.service import history
+
+    for email in ("a@example.com", "b@example.com", "c@example.com"):
+        history.record(conn, action=history.INVITED, member_email=email, team_id=None, actor="t")
+    ids = [r["id"] for r in conn.execute("SELECT id FROM membership_history ORDER BY id")]
+
+    resp = admin_client.post("/v1/history/delete", json={"ids": ids[:1]})
+    assert resp.json() == {"status": "ok", "deleted": 1}
+    assert admin_client.post("/v1/history/delete", json={}).status_code == 400
+
+    resp = admin_client.post("/v1/history/delete", json={"all": True})
+    assert resp.json()["deleted"] == 2
+    assert conn.execute("SELECT COUNT(*) FROM membership_history").fetchone()[0] == 0

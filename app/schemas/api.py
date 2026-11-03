@@ -98,6 +98,13 @@ class MemberCustomerUpdateRequest(BaseModel):
     )
 
 
+class HistoryDeleteRequest(BaseModel):
+    """POST /v1/history/delete body: either explicit ids or everything."""
+
+    ids: list[int] | None = Field(default=None, max_length=1000)
+    all: bool = False
+
+
 class MemberExpirationUpdateRequest(BaseModel):
     """POST /v1/teams/{team_id}/members/expiration body."""
 

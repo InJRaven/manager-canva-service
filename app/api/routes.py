@@ -37,6 +37,7 @@ from app.schemas.api import (
     CancelRequest,
     DeletePendingRequest,
     DirectTeamInviteRequest,
+    HistoryDeleteRequest,
     EventsQuery,
     InviteCreateRequest,
     InviteCreateResponse,
@@ -831,6 +832,24 @@ async def list_membership_history(
         [*params, limit, offset],
     ).fetchall()
     return {"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+
+@router.post("/history/delete", tags=["Teams & Members"])
+async def delete_membership_history(
+    req: HistoryDeleteRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Xoá lịch sử thành viên: theo danh sách `ids`, hoặc toàn bộ khi `all=true`."""
+    if req.all:
+        sql, params = "DELETE FROM membership_history", ()
+    elif req.ids:
+        sql = f"DELETE FROM membership_history WHERE id IN ({','.join('?' * len(req.ids))})"
+        params = tuple(req.ids)
+    else:
+        raise HTTPException(status_code=400, detail="missing_ids_or_all")
+    with write_txn(conn) as txn:
+        deleted = txn.execute(sql, params).rowcount
+    return {"status": "ok", "deleted": deleted}
 
 
 @router.get("/teams/{team_id}/roster", tags=["Teams & Members"])
