@@ -173,4 +173,8 @@ def emit(
         at=datetime.now(timezone.utc),
     )
     seq = append_event(conn, event)
+    # Imported here: history imports this module's Event types.
+    from app.service import history
+
+    history.record_from_event(conn, event)
     return event.model_copy(update={"seq": seq})

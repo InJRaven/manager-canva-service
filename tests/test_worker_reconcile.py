@@ -384,3 +384,27 @@ def test_sync_team_members_takes_later_canva_join_as_rejoin(conn):
         "SELECT joined_at FROM team_members WHERE email = 'back@example.com'"
     ).fetchone()
     assert row["joined_at"] == old_join
+
+
+def test_sync_team_members_logs_member_who_left_canva(conn):
+    """A member missing from the Canva roster (and not kicked by the service) is
+    recorded as 'left' with the team owner's email."""
+    from worker.reconcile import sync_team_members_in_txn
+
+    team_id = _seed_team(conn)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with write_txn(conn) as txn:
+        for email in ("stay@example.com", "gone@example.com"):
+            txn.execute(
+                "INSERT INTO team_members (team_id, email, role, joined_at, first_seen_at, updated_at) "
+                "VALUES (?, ?, 'C', ?, ?, ?)",
+                (team_id, email, now_iso, now_iso, now_iso),
+            )
+    with write_txn(conn) as txn:
+        sync_team_members_in_txn(txn, team_id, [{"email": "stay@example.com", "role": "C"}], now_iso)
+
+    rows = conn.execute("SELECT * FROM membership_history").fetchall()
+    assert [(r["action"], r["member_email"], r["actor"]) for r in rows] == [
+        ("left", "gone@example.com", "canva")
+    ]
+    assert rows[0]["owner_email"] == "owner@canva.com"

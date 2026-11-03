@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.db.connection import bump_inventory_revision, write_txn
+from app.service import history
 from app.service.invites import compute_membership_expires_at
 from app.service.stock import fulfill_hold
 
@@ -118,6 +119,16 @@ def _scan_and_cache_team(conn: sqlite3.Connection, team_row: sqlite3.Row) -> dic
                             "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
                             (mem_exp, now_iso, o_inv["order_code"]),
                         )
+                    history.record_in_txn(
+                        txn,
+                        action=history.JOINED,
+                        member_email=o_email,
+                        team_id=team_id,
+                        actor=o_inv["requested_by"] or history.WORKER_ACTOR,
+                        reason="seen_in_roster_scan",
+                        order_code=o_inv["order_code"],
+                        at=now_iso,
+                    )
                 fulfill_hold(conn, o_inv["order_code"])
             except Exception:
                 pass

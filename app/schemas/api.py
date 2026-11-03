@@ -156,6 +156,9 @@ class RemoveMemberRequest(BaseModel):
 
     user_id: str | None = None
     email: str | None = None
+    reason: str | None = Field(
+        default=None, max_length=500, description="Lý do kick, lưu vào lịch sử thành viên."
+    )
 
 
 class InviteCreateResponse(BaseModel):

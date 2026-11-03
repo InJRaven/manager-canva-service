@@ -54,7 +54,7 @@ from app.schemas.api import (
     TeamCreateRequest,
 )
 from app.schemas.events import EventsResponse, EventType, HoldState, InviteStatus
-from app.service import invites, outbox, stock
+from app.service import history, invites, outbox, stock
 from app.service.invites import (
     AdmissionError,
     AlreadyJoined,
@@ -191,10 +191,23 @@ async def list_invites(
     return {"invites": items}
 
 
+def _stamp_requested_by(conn: sqlite3.Connection, order_code: str, actor: str | None) -> None:
+    """Remember which admin created the order, so the worker's later invite.sent /
+    invite.joined history rows can name them."""
+    if not actor:
+        return
+    with write_txn(conn) as txn:
+        txn.execute(
+            "UPDATE invites SET requested_by = ? WHERE order_code = ? AND requested_by IS NULL",
+            (actor, order_code),
+        )
+
+
 @router.post("/invites", response_model=InviteCreateResponse, tags=["Stock & Invites"])
 async def create_invite(
     req: InviteCreateRequest,
     conn: sqlite3.Connection = Depends(get_db),
+    x_actor: str | None = Header(default=None, alias="X-Actor"),
 ) -> InviteCreateResponse:
     email_norm = str(req.email).strip().lower()
     sub_days_req = (
@@ -222,6 +235,8 @@ async def create_invite(
         raise HTTPException(status_code=409, detail="already_member") from exc
     except AdmissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    _stamp_requested_by(conn, req.order_code, history.actor_from_header(x_actor))
 
     if req.run_immediately:
         from worker.runner import run_worker_tick
@@ -282,6 +297,7 @@ async def reinvite(
     order_code: str,
     req: ReinviteRequest,
     conn: sqlite3.Connection = Depends(get_db),
+    x_actor: str | None = Header(default=None, alias="X-Actor"),
 ) -> InviteCreateResponse:
     existing = invites.get_detail(conn, order_code)
     if existing is None:
@@ -313,6 +329,8 @@ async def reinvite(
         raise HTTPException(status_code=409, detail="precondition_failed") from exc
     except AdmissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    _stamp_requested_by(conn, order_code, history.actor_from_header(x_actor))
 
     return InviteCreateResponse(
         status=InviteStatus(result["status"]),
@@ -764,6 +782,57 @@ async def scan_single_team(
     }
 
 
+@router.get("/history", tags=["Teams & Members"])
+async def list_membership_history(
+    team_id: int | None = Query(default=None),
+    email: str | None = Query(default=None, description="Lọc email thành viên (chứa chuỗi)."),
+    action: str | None = Query(default=None, description="invited | joined | kicked | expired_kicked | left"),
+    pool: list[str] | None = Query(default=None, description="Lặp lại để lọc nhiều pool."),
+    since: str | None = Query(default=None, description="ISO-8601, bao gồm."),
+    until: str | None = Query(default=None, description="ISO-8601, không bao gồm."),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Lịch sử mời / vào team / kick / tự rời, mới nhất trước. Mỗi dòng giữ tên team,
+    mã Canva team, pool và email chủ team tại thời điểm xảy ra."""
+    where: list[str] = []
+    params: list = []
+    if team_id is not None:
+        where.append("team_id = ?")
+        params.append(team_id)
+    if email and email.strip():
+        where.append("member_email LIKE ?")
+        params.append(f"%{email.strip().lower()}%")
+    if action:
+        if action not in history.ACTIONS:
+            raise HTTPException(status_code=400, detail="invalid_action")
+        where.append("action = ?")
+        params.append(action)
+    if pool:
+        where.append(f"pool IN ({','.join('?' * len(pool))})")
+        params.extend(pool)
+    for value, op in ((since, ">="), (until, "<")):
+        if not value:
+            continue
+        # Stored values are UTC isoformat(); normalize "...Z" / local offsets to match.
+        try:
+            dt = datetime.fromisoformat(value.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid_datetime") from exc
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        where.append(f"at {op} ?")
+        params.append(dt.astimezone(timezone.utc).isoformat())
+    clause = f"WHERE {' AND '.join(where)}" if where else ""
+    total = conn.execute(f"SELECT COUNT(*) FROM membership_history {clause}", params).fetchone()[0]
+    rows = conn.execute(
+        f"SELECT * FROM membership_history {clause} ORDER BY at DESC, id DESC LIMIT ? OFFSET ?",
+        [*params, limit, offset],
+    ).fetchall()
+    return {"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+
 @router.get("/teams/{team_id}/roster", tags=["Teams & Members"])
 @router.get("/teams/{team_id}/members", tags=["Teams & Members"], include_in_schema=False)
 async def get_team_roster(
@@ -1005,8 +1074,9 @@ async def invite_member_to_team(
             (team_id, order_code),
         )
         txn.execute(
-            "UPDATE invites SET team_id = ? WHERE order_code = ? AND attempt = 1",
-            (team_id, order_code),
+            "UPDATE invites SET team_id = ?, requested_by = COALESCE(requested_by, ?) "
+            "WHERE order_code = ? AND attempt = 1",
+            (team_id, history.actor_from_header(request.headers.get("X-Actor")), order_code),
         )
 
     worker_summary = run_worker_tick(conn)
@@ -1112,6 +1182,7 @@ async def remove_team_member_endpoint(
     team_id: int,
     req: RemoveMemberRequest,
     conn: sqlite3.Connection = Depends(get_db),
+    x_actor: str | None = Header(default=None, alias="X-Actor"),
 ) -> dict:
     """Remove an existing member from the Canva team (`POST /_ajax/profile/brands/members`)
     and synchronize `team_members`, `invites`, and `order_reservations`.
@@ -1165,6 +1236,23 @@ async def remove_team_member_endpoint(
     affected_orders: list[str] = []
     with write_txn(conn) as txn:
         if norm_email:
+            # Before the delete, so the history row keeps the member's names.
+            joined_order = txn.execute(
+                "SELECT order_code FROM invites WHERE team_id = ? AND LOWER(TRIM(email)) = ? "
+                "AND status = 'joined' ORDER BY id DESC LIMIT 1",
+                (team_id, norm_email),
+            ).fetchone()
+            history.record_in_txn(
+                txn,
+                action=history.KICKED,
+                member_email=norm_email,
+                team_id=team_id,
+                actor=history.actor_from_header(x_actor) or "api",
+                reason="removed_by_admin",
+                note=req.reason,
+                order_code=joined_order["order_code"] if joined_order else None,
+                at=now_iso,
+            )
             txn.execute(
                 "DELETE FROM team_members WHERE team_id = ? AND email = ?",
                 (team_id, norm_email),

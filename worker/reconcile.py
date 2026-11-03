@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from app.db.connection import bump_inventory_revision, write_txn
 from app.schemas.events import EventType, FailureReason
 from app.security.session_crypto import SessionCryptoError, decrypt_cookies_dict
-from app.service import outbox
+from app.service import history, outbox
 from app.service.invites import compute_membership_expires_at
 from app.service.stock import fulfill_hold, release_hold, team_free_seats
 from sheets.sync import hash_member_email
@@ -289,6 +289,18 @@ def sync_team_members_in_txn(
     if seen_emails:
         for old_email in existing_map:
             if old_email not in seen_emails:
+                # Kicks through the service delete the row first, so a row
+                # still here means the member left (or was removed on Canva).
+                history.record_in_txn(
+                    txn,
+                    action=history.LEFT,
+                    member_email=old_email,
+                    team_id=team_id,
+                    actor=history.CANVA_ACTOR,
+                    reason="not_in_canva_roster",
+                    order_code=existing_map[old_email].get("order_code"),
+                    at=now_iso,
+                )
                 txn.execute(
                     "DELETE FROM team_members WHERE team_id = ? AND email = ?",
                     (team_id, old_email),
@@ -1709,11 +1721,23 @@ def reconcile_expired_memberships(
         )
 
         with write_txn(conn) as txn:
-            _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
+            history.record_in_txn(
+                txn,
+                action=history.EXPIRED_KICKED,
+                member_email=email,
+                team_id=team_id,
+                actor=history.WORKER_ACTOR,
+                reason="subscription_expired",
+                order_code=inv["order_code"] if inv else (tm["order_code"] if tm else None),
+                at=now_iso,
+            )
+            # Delete before the snapshot sync, which would otherwise see the
+            # member missing from Canva and also log them as having left.
             txn.execute(
                 "DELETE FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
                 (team_id, email),
             )
+            _update_team_snapshot_in_txn(txn, team_id, snap, now_iso)
             if inv is not None:
                 txn.execute(
                     """

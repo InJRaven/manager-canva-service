@@ -712,9 +712,15 @@ def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch
     )
 
     # Call /v1 API to remove member by email (resolved to U_TGT_99999 automatically)
+    with write_txn(conn) as txn:
+        txn.execute(
+            "UPDATE team_members SET customer_name = 'Chị Lan' WHERE team_id = ? AND email = 'target@example.com'",
+            (team_id,),
+        )
     resp = admin_client.post(
         f"/v1/teams/{team_id}/members/remove",
-        json={"email": "target@example.com"},
+        json={"email": "target@example.com", "reason": "Không gia hạn"},
+        headers={"X-Actor": "sep_tu"},
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -751,6 +757,21 @@ def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch
         (team_id,),
     ).fetchone()
     assert audit_row is not None
+
+    # The kick is in the membership history with who did it and the team owner,
+    # and the rescan after it does not also log the member as having left.
+    hist = conn.execute(
+        "SELECT * FROM membership_history WHERE member_email = 'target@example.com'"
+    ).fetchall()
+    assert [(h["action"], h["actor"]) for h in hist] == [("kicked", "sep_tu")]
+    assert hist[0]["owner_email"] == "owner@example.com"
+    assert hist[0]["team_name"] == "Remove Test Brand"
+    assert hist[0]["external_team_id"] == "B_REM_BRAND"
+    assert hist[0]["order_code"] == "ORD-REM-1"
+    assert hist[0]["reason"] == "removed_by_admin"
+    assert hist[0]["note"] == "Không gia hạn"
+    assert hist[0]["member_name"] == "Target Member"
+    assert hist[0]["customer_name"] == "Chị Lan"
 
 
 def test_timed_membership_countdown_starts_on_join_and_auto_kicks_on_expiry(conn):
@@ -1144,3 +1165,93 @@ def test_invite_subscription_days_zero_means_unlimited_despite_default(
         "/v1/invites", json={**payload, "order_code": "ORD-DEF", "email": "def@example.com"}
     )
     assert resp_default.json()["subscription_days"] == 30
+
+
+def test_membership_history_tracks_invite_join_expiry_and_api_filters(conn, admin_client):
+    """invite.sent / invite.joined / expiry kick land in membership_history with the
+    admin who created the order, the team and its owner's Canva email; GET /v1/history
+    filters them."""
+    from datetime import timedelta
+    from worker.canva_client import FakeCanvaClient
+    from worker.reconcile import (
+        process_queued_invites,
+        reconcile_active_invites,
+        reconcile_expired_memberships,
+    )
+
+    acc_id = import_account_session(
+        conn,
+        label="acc-hist",
+        owner_email="chu.team@example.com",
+        raw_cookie="CAZ=caz_hist; __cuid=0123456789abcdef0123456789abcdef",
+    )["account_id"]
+    # invite.sent / invite.joined rows carry the real event time, so simulated
+    # times start from now to keep the history in chronological order.
+    t0 = datetime.now(timezone.utc) + timedelta(minutes=1)
+    brand = "B_HIST_BRAND"
+    with write_txn(conn) as txn:
+        team_id = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 members_count, pending_count, sheet_enabled, ops_paused, health, profile_synced_at)
+            VALUES (?, ?, 'Hist Team', 'canva_default', 5, 1, 0, 1, 0, 'ok', ?)
+            """,
+            (acc_id, brand, t0.isoformat()),
+        ).lastrowid
+    fake_canva = FakeCanvaClient()
+    fake_canva.ensure_team(brand, members=["chu.team@example.com"], capacity=5)
+
+    resp = admin_client.post(
+        "/v1/invites",
+        json={
+            "order_code": "ORD-HIST-1",
+            "email": "khach@example.com",
+            "attempt": 1,
+            "pool": "canva_default",
+            "subscription_days": 30,
+        },
+        headers={"X-Actor": "sep_ha"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    assert process_queued_invites(conn, fake_canva, now=t0)[0]["outcome"] == "invited"
+    t_join = t0 + timedelta(days=1)
+    fake_canva.simulate_join(brand, "khach@example.com", joined_at=t_join.isoformat())
+    assert reconcile_active_invites(conn, fake_canva, now=t_join)[0]["outcome"] == "joined"
+    kicked = reconcile_expired_memberships(conn, fake_canva, now=t_join + timedelta(days=30, minutes=1))
+    assert kicked[0]["outcome"] == "expired_kicked"
+
+    rows = conn.execute(
+        "SELECT action, actor, team_id, team_name, owner_email, order_code, pool "
+        "FROM membership_history WHERE member_email = 'khach@example.com' ORDER BY id"
+    ).fetchall()
+    assert [(r["action"], r["actor"]) for r in rows] == [
+        ("invited", "sep_ha"),
+        ("joined", "sep_ha"),
+        ("expired_kicked", "worker"),
+    ]
+    for r in rows:
+        assert r["team_id"] == team_id
+        assert r["team_name"] == "Hist Team"
+        assert r["owner_email"] == "chu.team@example.com"
+        assert r["order_code"] == "ORD-HIST-1"
+        assert r["pool"] == "canva_default"
+
+    page = admin_client.get("/v1/history", params={"email": "KHACH@", "limit": 2}).json()
+    assert page["total"] == 3
+    assert [i["action"] for i in page["items"]] == ["expired_kicked", "joined"]  # newest first
+
+    only_kicks = admin_client.get("/v1/history", params={"action": "expired_kicked"}).json()
+    assert [i["member_email"] for i in only_kicks["items"]] == ["khach@example.com"]
+
+    other_pool = admin_client.get("/v1/history", params={"pool": ["HA_PRO"]}).json()
+    assert other_pool["total"] == 0
+
+    # since/until accept browser-style "Z" timestamps.
+    after_join = admin_client.get(
+        "/v1/history", params={"since": (t_join + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+    ).json()
+    assert [i["action"] for i in after_join["items"]] == ["expired_kicked"]
+
+    assert admin_client.get("/v1/history", params={"action": "bogus"}).status_code == 400

@@ -49,11 +49,22 @@ def _current_version(conn: sqlite3.Connection) -> int:
 def _ensure_timed_membership_columns(conn: sqlite3.Connection) -> None:
     """Idempotently add timed-membership columns (`subscription_days`, `membership_expires_at`)
     to `order_reservations`, `invites`, and `team_members` on pre-existing databases, plus
-    `team_members.customer_name`.
+    `team_members.customer_name`, `invites.requested_by` and the `membership_history` table.
     """
+    from app.service.history import DDL as HISTORY_DDL
+
+    conn.executescript(HISTORY_DDL)
     for table, col_defs in (
         ("order_reservations", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
-        ("invites", (("subscription_days", "INTEGER"), ("membership_expires_at", "TEXT"))),
+        (
+            "invites",
+            (
+                ("subscription_days", "INTEGER"),
+                ("membership_expires_at", "TEXT"),
+                # Admin username that created the order (X-Actor), for membership_history.
+                ("requested_by", "TEXT"),
+            ),
+        ),
         (
             "team_members",
             (
