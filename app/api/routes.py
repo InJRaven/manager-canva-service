@@ -38,6 +38,7 @@ from app.schemas.api import (
     DeletePendingRequest,
     DirectTeamInviteRequest,
     HistoryDeleteRequest,
+    TeamPoolUpdateRequest,
     EventsQuery,
     InviteCreateRequest,
     InviteCreateResponse,
@@ -968,6 +969,54 @@ def _get_team_roster(conn: sqlite3.Connection, team_id: int, scan: bool) -> dict
         "pending": [],
         "synced_at": None,
     }
+
+
+@router.post("/teams/{team_id}/pool", tags=["Teams & Members"])
+async def update_team_pool(
+    team_id: int,
+    req: TeamPoolUpdateRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Chuyển team sang pool khác (= shop khác). Đơn, đặt chỗ và lịch sử đã gắn với
+    team đi theo team. Từ chối khi team còn lời mời đang xử lý."""
+    team = conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if team is None:
+        raise HTTPException(status_code=404, detail="team_not_found")
+    new_pool = req.pool.strip()
+    old_pool = team["pool"]
+    if new_pool == old_pool:
+        return {"team_id": team_id, "pool": new_pool, "moved": False}
+
+    busy = conn.execute(
+        "SELECT COUNT(*) FROM invites WHERE team_id = ? "
+        "AND status IN ('queued', 'inviting', 'invited', 'revoking', 'vanished')",
+        (team_id,),
+    ).fetchone()[0]
+    if busy:
+        raise HTTPException(status_code=409, detail="team_has_open_invites")
+
+    now = _now()
+    with write_txn(conn) as txn:
+        txn.execute("UPDATE teams SET pool = ?, updated_at = ? WHERE id = ?", (new_pool, now, team_id))
+        txn.execute("UPDATE invites SET pool = ? WHERE team_id = ?", (new_pool, team_id))
+        txn.execute("UPDATE order_reservations SET pool = ? WHERE team_id = ?", (new_pool, team_id))
+        txn.execute("UPDATE membership_history SET pool = ? WHERE team_id = ?", (new_pool, team_id))
+        revision = bump_inventory_revision(txn)
+        txn.execute(
+            "INSERT INTO audit (account_id, team_id, kind, detail) VALUES (?, ?, 'team_pool_changed', ?)",
+            (team["account_id"], team_id, json.dumps({"from": old_pool, "to": new_pool})),
+        )
+
+    for pool in (old_pool, new_pool):
+        outbox.emit(
+            conn,
+            EventType.INVENTORY_CHANGED,
+            f"TEAM-{team_id}",
+            pool=pool,
+            team_ref=str(team_id),
+            detail={"pool": pool, "inventory_revision": revision, "reason": "team_pool_changed"},
+        )
+    return {"team_id": team_id, "pool": new_pool, "previous_pool": old_pool, "moved": True}
 
 
 @router.post("/teams/{team_id}/ops-pause", tags=["Teams & Members"])

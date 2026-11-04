@@ -1271,3 +1271,47 @@ def test_membership_history_delete_by_ids_and_all(conn, admin_client):
     resp = admin_client.post("/v1/history/delete", json={"all": True})
     assert resp.json()["deleted"] == 2
     assert conn.execute("SELECT COUNT(*) FROM membership_history").fetchone()[0] == 0
+
+
+def test_team_pool_move_carries_orders_and_history_but_not_open_invites(conn, admin_client):
+    from app.service import history
+
+    acc_id = import_account_session(
+        conn,
+        label="acc-move",
+        owner_email="owner@example.com",
+        raw_cookie="CAZ=caz_move; __cuid=0123456789abcdef0123456789abcdef",
+    )["account_id"]
+    with write_txn(conn) as txn:
+        team_id = txn.execute(
+            """
+            INSERT INTO teams
+                (account_id, external_team_id, team_name, pool, capacity_detected,
+                 members_count, pending_count, sheet_enabled, ops_paused, health, profile_synced_at)
+            VALUES (?, 'B_MOVE', 'Move Team', 'PRO', 10, 1, 0, 1, 0, 'ok', ?)
+            """,
+            (acc_id, NOW_ISO),
+        ).lastrowid
+        txn.execute(
+            "INSERT INTO invites (order_code, attempt, email, pool, team_id, status) "
+            "VALUES ('ORD-MV', 1, 'm@example.com', 'PRO', ?, 'joined')",
+            (team_id,),
+        )
+    history.record(conn, action=history.JOINED, member_email="m@example.com", team_id=team_id, actor="t")
+
+    resp = admin_client.post(f"/v1/teams/{team_id}/pool", json={"pool": "TU_PRO"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["previous_pool"] == "PRO"
+    assert conn.execute("SELECT pool FROM teams WHERE id = ?", (team_id,)).fetchone()[0] == "TU_PRO"
+    assert conn.execute("SELECT pool FROM invites WHERE order_code = 'ORD-MV'").fetchone()[0] == "TU_PRO"
+    assert conn.execute("SELECT pool FROM membership_history").fetchone()[0] == "TU_PRO"
+
+    with write_txn(conn) as txn:
+        txn.execute(
+            "INSERT INTO invites (order_code, attempt, email, pool, team_id, status) "
+            "VALUES ('ORD-OPEN', 1, 'o@example.com', 'TU_PRO', ?, 'invited')",
+            (team_id,),
+        )
+    resp = admin_client.post(f"/v1/teams/{team_id}/pool", json={"pool": "HA_PRO"})
+    assert resp.status_code == 409
+    assert admin_client.post("/v1/teams/999999/pool", json={"pool": "HA_PRO"}).status_code == 404

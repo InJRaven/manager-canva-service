@@ -59,6 +59,12 @@ class SessionImportRequest(BaseModel):
     auto_scan: bool = True
 
 
+class TeamPoolUpdateRequest(BaseModel):
+    """POST /v1/teams/{team_id}/pool body: move a team to another pool (shop)."""
+
+    pool: str = Field(min_length=1, max_length=64)
+
+
 class OpsPauseRequest(BaseModel):
     """POST /v1/teams/{team_id}/ops-pause body."""
 
