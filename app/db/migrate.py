@@ -63,6 +63,8 @@ def _ensure_timed_membership_columns(conn: sqlite3.Connection) -> None:
                 ("membership_expires_at", "TEXT"),
                 # Admin username that created the order (X-Actor), for membership_history.
                 ("requested_by", "TEXT"),
+                # Canva role to invite with: B = Member, C = Designer (NULL = worker default).
+                ("role", "TEXT"),
             ),
         ),
         (

@@ -1315,3 +1315,18 @@ def test_team_pool_move_carries_orders_and_history_but_not_open_invites(conn, ad
     resp = admin_client.post(f"/v1/teams/{team_id}/pool", json={"pool": "HA_PRO"})
     assert resp.status_code == 409
     assert admin_client.post("/v1/teams/999999/pool", json={"pool": "HA_PRO"}).status_code == 404
+
+
+def test_create_invite_stores_role_and_reinvite_keeps_it(conn, admin_client):
+    resp = admin_client.post(
+        "/v1/invites",
+        json={"order_code": "ORD-ROLE", "email": "r@example.com", "attempt": 1, "pool": "canva_default", "role": "C"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert conn.execute("SELECT role FROM invites WHERE order_code = 'ORD-ROLE'").fetchone()[0] == "C"
+
+    bad = admin_client.post(
+        "/v1/invites",
+        json={"order_code": "ORD-BAD", "email": "x@example.com", "attempt": 1, "pool": "canva_default", "role": "A"},
+    )
+    assert bad.status_code == 422

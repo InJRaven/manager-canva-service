@@ -408,3 +408,15 @@ def test_sync_team_members_logs_member_who_left_canva(conn):
         ("left", "gone@example.com", "canva")
     ]
     assert rows[0]["owner_email"] == "owner@canva.com"
+
+
+def test_worker_invites_with_the_role_chosen_for_the_order(conn, fake_canva):
+    _seed_team(conn)
+    admit(conn, order_code="ORD-DES", email="designer@example.com", attempt=1, pool=POOL)
+    admit(conn, order_code="ORD-MEM", email="member@example.com", attempt=1, pool=POOL)
+    with write_txn(conn) as txn:
+        txn.execute("UPDATE invites SET role = 'C' WHERE order_code = 'ORD-DES'")
+
+    process_queued_invites(conn, fake_canva)
+    roles = {email: role for _brand, email, role in fake_canva.create_calls}
+    assert roles == {"designer@example.com": "C", "member@example.com": "B"}

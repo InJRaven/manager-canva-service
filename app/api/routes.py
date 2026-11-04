@@ -193,15 +193,19 @@ async def list_invites(
     return {"invites": items}
 
 
-def _stamp_requested_by(conn: sqlite3.Connection, order_code: str, actor: str | None) -> None:
-    """Remember which admin created the order, so the worker's later invite.sent /
-    invite.joined history rows can name them."""
-    if not actor:
+def _stamp_requested_by(
+    conn: sqlite3.Connection, order_code: str, actor: str | None, role: str | None = None
+) -> None:
+    """Remember which admin created the order (for the worker's later invite.sent /
+    invite.joined history rows) and the Canva role the worker must invite with.
+    Runs before any worker tick, since the worker sends the actual invite."""
+    if not actor and not role:
         return
     with write_txn(conn) as txn:
         txn.execute(
-            "UPDATE invites SET requested_by = ? WHERE order_code = ? AND requested_by IS NULL",
-            (actor, order_code),
+            "UPDATE invites SET requested_by = COALESCE(requested_by, ?), role = COALESCE(role, ?) "
+            "WHERE order_code = ?",
+            (actor, role, order_code),
         )
 
 
@@ -238,7 +242,7 @@ async def create_invite(
     except AdmissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    _stamp_requested_by(conn, req.order_code, history.actor_from_header(x_actor))
+    _stamp_requested_by(conn, req.order_code, history.actor_from_header(x_actor), req.role)
 
     if req.run_immediately:
         from worker.runner import run_worker_tick
@@ -332,7 +336,14 @@ async def reinvite(
     except AdmissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    _stamp_requested_by(conn, order_code, history.actor_from_header(x_actor))
+    # A reinvite keeps the role of the earlier attempt.
+    prior_role = conn.execute(
+        "SELECT role FROM invites WHERE order_code = ? AND role IS NOT NULL ORDER BY attempt DESC LIMIT 1",
+        (order_code,),
+    ).fetchone()
+    _stamp_requested_by(
+        conn, order_code, history.actor_from_header(x_actor), prior_role["role"] if prior_role else None
+    )
 
     return InviteCreateResponse(
         status=InviteStatus(result["status"]),
@@ -1079,6 +1090,7 @@ async def invite_member_to_team(
         parsed = DirectTeamInviteRequest(**body)
         email = str(parsed.email)
         order_code = parsed.order_code or ""
+        invite_role = parsed.role
         sub_days_req = (
             parsed.subscription_days
             if parsed.subscription_days is not None
@@ -1088,6 +1100,9 @@ async def invite_member_to_team(
         form = await request.form()
         email = str(form.get("email") or "").strip()
         order_code = str(form.get("order_code") or "").strip()
+        invite_role = str(form.get("role") or "B").strip().upper()
+        if invite_role not in ("B", "C"):
+            raise HTTPException(status_code=400, detail="invalid_role")
         raw_days = form.get("subscription_days") or form.get("duration_days")
         if raw_days is not None and str(raw_days).strip():
             try:
@@ -1142,9 +1157,9 @@ async def invite_member_to_team(
             (team_id, order_code),
         )
         txn.execute(
-            "UPDATE invites SET team_id = ?, requested_by = COALESCE(requested_by, ?) "
+            "UPDATE invites SET team_id = ?, requested_by = COALESCE(requested_by, ?), role = ? "
             "WHERE order_code = ? AND attempt = 1",
-            (team_id, history.actor_from_header(request.headers.get("X-Actor")), order_code),
+            (team_id, history.actor_from_header(request.headers.get("X-Actor")), invite_role, order_code),
         )
 
     worker_summary = run_worker_tick(conn)

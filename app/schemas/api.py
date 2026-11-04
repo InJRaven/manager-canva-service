@@ -35,6 +35,9 @@ class InviteCreateRequest(BaseModel):
     user_ref: str | None = None
     pool: str
     run_immediately: bool = False
+    role: str | None = Field(
+        default=None, pattern=r"^[BC]$", description="Vai trò Canva khi mời: B = Member, C = Designer."
+    )
     subscription_days: int | None = Field(
         default=None,
         ge=0,
@@ -88,7 +91,7 @@ class DirectTeamInviteRequest(BaseModel):
 
     email: EmailStr
     order_code: str | None = None
-    role: str = "B"
+    role: str = Field(default="B", pattern=r"^[BC]$", description="B = Member, C = Designer.")
     subscription_days: int | None = Field(default=None, ge=0)
     duration_days: int | None = Field(default=None, ge=0)
 

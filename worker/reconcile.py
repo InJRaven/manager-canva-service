@@ -646,7 +646,8 @@ def process_queued_invites(
             )
 
         # Step 4: Execute pure-Python HTTP invite (`assess` -> `create`)
-        create_res = client.create_invite(brand, email, cookies, role=role)
+        # Per-order role (Member / Designer) chosen by the admin; else the default.
+        create_res = client.create_invite(brand, email, cookies, role=inv["role"] or role)
         if create_res.accepted:
             # Determine first_invited_at (preserved from round 1 on rounds 2..3)
             prior_first = conn.execute(
