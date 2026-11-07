@@ -78,6 +78,8 @@ def sync_team_members_in_txn(
             order_code TEXT,
             subscription_days INTEGER,
             membership_expires_at TEXT,
+            customer_name TEXT,
+            last_active_at TEXT,
             updated_at TEXT,
             PRIMARY KEY (team_id, email)
         )
@@ -170,6 +172,7 @@ def sync_team_members_in_txn(
                    SET user_id = COALESCE(?, user_id),
                        display_name = COALESCE(?, display_name),
                        role = COALESCE(?, role),
+                       last_active_at = COALESCE(?, last_active_at),
                        joined_at = ?,
                        is_initial = ?,
                        order_code = ?,
@@ -182,6 +185,7 @@ def sync_team_members_in_txn(
                     m.get("user_id"),
                     m.get("display_name"),
                     m.get("role"),
+                    m.get("last_active_at"),
                     j_at,
                     init_flag,
                     final_oc,
@@ -232,8 +236,9 @@ def sync_team_members_in_txn(
                 """
                 INSERT INTO team_members
                     (team_id, email, user_id, display_name, role, joined_at, first_seen_at,
-                     is_initial, order_code, subscription_days, membership_expires_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     is_initial, order_code, subscription_days, membership_expires_at, updated_at,
+                     last_active_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(team_id, email) DO UPDATE SET
                     user_id = COALESCE(excluded.user_id, team_members.user_id),
                     display_name = COALESCE(excluded.display_name, team_members.display_name),
@@ -246,6 +251,7 @@ def sync_team_members_in_txn(
                     order_code = COALESCE(excluded.order_code, team_members.order_code),
                     subscription_days = COALESCE(excluded.subscription_days, team_members.subscription_days),
                     membership_expires_at = COALESCE(excluded.membership_expires_at, team_members.membership_expires_at),
+                    last_active_at = COALESCE(excluded.last_active_at, team_members.last_active_at),
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -261,6 +267,7 @@ def sync_team_members_in_txn(
                     sub_days,
                     mem_exp,
                     now_iso,
+                    m.get("last_active_at"),
                 ),
             )
             m["joined_at"] = j_at

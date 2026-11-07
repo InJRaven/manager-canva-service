@@ -928,7 +928,8 @@ def _get_team_roster(conn: sqlite3.Connection, team_id: int, scan: bool) -> dict
         member_rows = conn.execute(
             """
             SELECT email, user_id, display_name, role, joined_at, first_seen_at,
-                   is_initial, order_code, subscription_days, membership_expires_at
+                   is_initial, order_code, subscription_days, membership_expires_at,
+                   last_active_at
               FROM team_members
              WHERE team_id = ?
              ORDER BY

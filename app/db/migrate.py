@@ -32,6 +32,7 @@ _EVENT_CURSOR_SQL = (
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _SCHEMA_SQL),
     (2, _EVENT_CURSOR_SQL),
+    # 3 is taken by _repair_join_dates_from_activity (Python, run in apply_schema).
 ]
 
 
@@ -73,6 +74,7 @@ def _ensure_timed_membership_columns(conn: sqlite3.Connection) -> None:
                 ("subscription_days", "INTEGER"),
                 ("membership_expires_at", "TEXT"),
                 ("customer_name", "TEXT"),
+                ("last_active_at", "TEXT"),
             ),
         ),
     ):
@@ -88,6 +90,47 @@ def _ensure_timed_membership_columns(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_team_members_expires "
         "ON team_members(membership_expires_at) WHERE membership_expires_at IS NOT NULL"
     )
+
+
+def _repair_join_dates_from_activity(conn: sqlite3.Connection) -> None:
+    """Migration 3: undo join dates that came from Canva's "last active" report.
+
+    On Canva Pro teams the scanner used the member's last-activity time as
+    `joined_at`, and the rejoin rule then moved it forward on every scan (and
+    with it any expiry computed from it). The real join can only be later than
+    the first time we saw the member, or the time their order invite joined, so
+    the join date becomes the earliest of those; an expiry that was derived from
+    the bad date is recomputed from the repaired one.
+    """
+    from app.service.invites import compute_membership_expires_at
+
+    rows = conn.execute(
+        "SELECT team_id, email, joined_at, first_seen_at, subscription_days, membership_expires_at "
+        "FROM team_members"
+    ).fetchall()
+    for r in rows:
+        team_id, email, joined, first_seen, sub_days, mem_exp = (
+            r[0], r[1], r[2], r[3], r[4], r[5]
+        )
+        inv = conn.execute(
+            "SELECT joined_at FROM invites WHERE team_id = ? AND LOWER(TRIM(email)) = ? "
+            "AND status = 'joined' AND joined_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+            (team_id, email),
+        ).fetchone()
+        candidates = [d for d in (joined, first_seen, inv[0] if inv else None) if d]
+        if not candidates:
+            continue
+        fixed = min(candidates, key=str)
+        if fixed == joined:
+            continue
+        new_exp = mem_exp
+        if sub_days and (not mem_exp or mem_exp == compute_membership_expires_at(joined, sub_days)):
+            new_exp = compute_membership_expires_at(fixed, sub_days)
+        conn.execute(
+            "UPDATE team_members SET joined_at = ?, membership_expires_at = ? "
+            "WHERE team_id = ? AND email = ?",
+            (fixed, new_exp, team_id, email),
+        )
 
 
 def apply_schema(conn: sqlite3.Connection) -> int:
@@ -107,6 +150,14 @@ def apply_schema(conn: sqlite3.Connection) -> int:
         )
         current = version
     _ensure_timed_membership_columns(conn)
+    if current < 3:
+        _repair_join_dates_from_activity(conn)
+        conn.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)",
+            (3, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        current = 3
     return current
 
 

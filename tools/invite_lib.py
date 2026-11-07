@@ -234,9 +234,12 @@ def _self_membership_events(brand, cookies):
 
 
 def brand_user_report_dates(brand, cookies, *, max_pages=10):
-    """Fetch per-member timestamps (`E` / `Pbk`) from `GET /_ajax/brandreport/v2/branduserreport`
-    (`canva_request="getuserreportv2"`). Works on standard Canva Pro teams where brand-wide
-    `findbrandmembershipevents` returns 403.
+    """Fetch per-member LAST-ACTIVE timestamps (`E` / `Pbk`) from
+    `GET /_ajax/brandreport/v2/branduserreport` (`canva_request="getuserreportv2"`).
+
+    This is when the member last used Canva in the team, NOT when they joined it,
+    so it must never be used as `joined_at` (it moves forward every time the
+    member edits a design).
     """
     end_ms = (int(time.time()) // 86400) * 86400000
     start_ms = end_ms - 30 * 86400000
@@ -342,9 +345,10 @@ def membership_events(brand, cookies, *, user_id=None, max_pages=20):
 
 
 def member_join_dates(brand, cookies, *, members_list=None):
-    """Resolve `{user_id: joined_at_iso}` for brand members from `findbrandmembershipevents`,
-    with automatic fallback to self membership events + `branduserreport` (`getuserreportv2`)
-    on Canva Pro teams where brand-wide `findbrandmembershipevents` returns 403.
+    """Resolve `{user_id: joined_at_iso}` for brand members from real ADD events
+    (`findbrandmembershipevents`). On Canva Pro teams where the brand-wide call returns 403,
+    only the logged-in account's own events are available; other members get no date here
+    (the caller keeps the date it first saw them instead of guessing).
     """
     best_by_user = {}  # user_id -> (change_date_ms, ev_id, joined_at_iso)
 
@@ -380,20 +384,6 @@ def member_join_dates(brand, cookies, *, members_list=None):
     if brand in _EVENTS_FORBIDDEN_BRANDS:
         try:
             _ingest(_self_membership_events(brand, cookies))
-        except Exception:
-            pass
-        try:
-            owner_uids = {
-                m.get("user_id")
-                for m in (members_list or [])
-                if isinstance(m, dict)
-                and m.get("user_id")
-                and str(m.get("role") or "").upper() in ("A", "OWNER")
-            }
-            report_dates = brand_user_report_dates(brand, cookies)
-            for uid, iso_val in report_dates.items():
-                if uid not in best_by_user and uid not in owner_uids and iso_val:
-                    best_by_user[uid] = (0, 0, iso_val)
         except Exception:
             pass
 
@@ -444,6 +434,17 @@ def members(brand, cookies, *, include_join_dates=True):
             uid = m.get("user_id")
             if uid and uid in join_map and not m.get("joined_at"):
                 m["joined_at"] = join_map[uid]
+        # Pro teams (brand events 403): the activity report gives "last active",
+        # shown separately; it is not a join date.
+        if brand in _EVENTS_FORBIDDEN_BRANDS:
+            try:
+                active_map = brand_user_report_dates(brand, cookies)
+            except Exception:
+                active_map = {}
+            for m in all_members:
+                uid = m.get("user_id")
+                if uid and active_map.get(uid):
+                    m["last_active_at"] = active_map[uid]
 
     return all_members
 

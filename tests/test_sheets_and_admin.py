@@ -589,9 +589,10 @@ def test_canva_pro_team_403_events_fallback_to_self_and_branduserreport(conn, mo
     # Logged-in admin gets exact ADD event changeDate from `?user=U_ADMIN_SELF`
     assert by_email["admin@example.com"]["joined_at"] == "2025-03-12T14:34:35+00:00"
     assert by_email["admin@example.com"]["is_initial"] == 0
-    # Old member gets historical timestamp from `branduserreport` (`getuserreportv2`)
-    assert by_email["oldpro@example.com"]["joined_at"] == "2025-03-31T01:32:00+00:00"
-    assert by_email["oldpro@example.com"]["is_initial"] == 0
+    # `branduserreport` is LAST ACTIVE, not a join date: it is stored separately and
+    # the member keeps the date we first saw them.
+    assert by_email["oldpro@example.com"]["last_active_at"] == "2025-03-31T01:32:00+00:00"
+    assert by_email["oldpro@example.com"]["joined_at"] != "2025-03-31T01:32:00+00:00"
 
 
 def test_admin_remove_team_member_and_sync_state(conn, admin_client, monkeypatch):
@@ -1330,3 +1331,72 @@ def test_create_invite_stores_role_and_reinvite_keeps_it(conn, admin_client):
         json={"order_code": "ORD-BAD", "email": "x@example.com", "attempt": 1, "pool": "canva_default", "role": "A"},
     )
     assert bad.status_code == 422
+
+
+def test_last_active_report_never_moves_join_date_or_expiry(conn):
+    """Canva's activity report date changes whenever a member edits a design; a
+    re-scan must keep the join date (and the expiry computed from it) as is."""
+    from worker.reconcile import sync_team_members_in_txn
+
+    res = import_account_session(
+        conn, label="la_acc", raw_cookie="CAZ=caz_la; __cuid=cuid_la",
+        owner_email="la-owner@example.com", from_sheet=False,
+    )
+    with write_txn(conn) as txn:
+        team_id = txn.execute(
+            "INSERT INTO teams (account_id, external_team_id, team_name, pool, capacity_detected,"
+            " sheet_enabled, ops_paused, health) VALUES (?, 'B_LA', 'LA', 'canva_default', 50, 1, 0, 'ok')",
+            (res["account_id"],),
+        ).lastrowid
+        sync_team_members_in_txn(
+            txn, team_id,
+            [{"email": "m@example.com", "user_id": "U1", "role": "MEMBER",
+              "last_active_at": "2026-10-20T00:00:00+00:00"}],
+            "2026-10-10T00:00:00+00:00",
+        )
+        txn.execute(
+            "UPDATE team_members SET subscription_days = 30, membership_expires_at = ? "
+            "WHERE team_id = ? AND email = 'm@example.com'",
+            ("2026-11-09T00:00:00+00:00", team_id),
+        )
+        sync_team_members_in_txn(
+            txn, team_id,
+            [{"email": "m@example.com", "user_id": "U1", "role": "MEMBER",
+              "last_active_at": "2026-11-07T00:00:00+00:00"}],
+            "2026-11-07T01:00:00+00:00",
+        )
+    row = conn.execute(
+        "SELECT joined_at, last_active_at, membership_expires_at FROM team_members WHERE team_id = ?",
+        (team_id,),
+    ).fetchone()
+    assert row["joined_at"] == "2026-10-10T00:00:00+00:00"
+    assert row["last_active_at"] == "2026-11-07T00:00:00+00:00"
+    assert row["membership_expires_at"] == "2026-11-09T00:00:00+00:00"
+
+
+def test_migration_repairs_join_dates_taken_from_activity(tmp_path):
+    from app.db.connection import connect
+    from app.db.migrate import _repair_join_dates_from_activity, apply_schema
+
+    c = connect(tmp_path / "repair.db")
+    try:
+        apply_schema(c)
+        c.execute(
+            "INSERT INTO team_members (team_id, email, joined_at, first_seen_at, subscription_days,"
+            " membership_expires_at) VALUES (1, 'a@x.com', ?, ?, 30, ?)",
+            ("2026-11-07T00:00:00+00:00", "2026-10-05T00:00:00+00:00", "2026-12-07T00:00:00+00:00"),
+        )
+        c.execute(
+            "INSERT INTO team_members (team_id, email, joined_at, first_seen_at, subscription_days,"
+            " membership_expires_at) VALUES (1, 'b@x.com', ?, ?, 30, ?)",
+            ("2026-11-07T00:00:00+00:00", "2026-10-05T00:00:00+00:00", "2027-01-01T00:00:00+00:00"),
+        )
+        _repair_join_dates_from_activity(c)
+        a = c.execute("SELECT joined_at, membership_expires_at FROM team_members WHERE email='a@x.com'").fetchone()
+        b = c.execute("SELECT joined_at, membership_expires_at FROM team_members WHERE email='b@x.com'").fetchone()
+        assert a[0] == "2026-10-05T00:00:00+00:00"
+        assert a[1] == "2026-11-04T00:00:00+00:00"  # derived expiry follows the repaired join
+        assert b[0] == "2026-10-05T00:00:00+00:00"
+        assert b[1] == "2027-01-01T00:00:00+00:00"  # manually set expiry is kept
+    finally:
+        c.close()
