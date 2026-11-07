@@ -193,9 +193,9 @@ def test_migrate_idempotent_and_v1_tables_present(tmp_path):
     c = connect(tmp_path / "migrate.db")
     try:
         version = apply_schema(c)
-        assert version == 3
+        assert version == 4
         version_again = apply_schema(c)
-        assert version_again == 3
+        assert version_again == 4
 
         tables = {
             r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -206,6 +206,6 @@ def test_migrate_idempotent_and_v1_tables_present(tmp_path):
         assert row["bot_ack_seq"] == 0
 
         versions = [r[0] for r in c.execute("SELECT version FROM schema_version")]
-        assert versions == [1, 2, 3]
+        assert versions == [1, 2, 3, 4]
     finally:
         c.close()

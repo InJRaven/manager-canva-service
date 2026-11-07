@@ -145,7 +145,7 @@ def test_foreign_key_violation_raises(db_conn):
 
 def test_apply_schema_is_idempotent(db_conn):
     # db_conn already had apply_schema run once by the fixture (now ends
-    # at version 3 -- MIGRATIONS plus the join-date repair).
+    # at version 4 -- MIGRATIONS plus the Python migrations 3 and 4).
     apply_schema(db_conn)
     versions = db_conn.execute("SELECT version FROM schema_version").fetchall()
-    assert [v[0] for v in versions] == [1, 2, 3]
+    assert [v[0] for v in versions] == [1, 2, 3, 4]

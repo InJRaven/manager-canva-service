@@ -33,7 +33,12 @@ MIGRATIONS: list[tuple[int, str]] = [
     (1, _SCHEMA_SQL),
     (2, _EVENT_CURSOR_SQL),
     # 3 is taken by _repair_join_dates_from_activity (Python, run in apply_schema).
+    # 4 is taken by _merge_plan_pools (Python, run in apply_schema).
 ]
+
+# Tables that carry a pool name.
+_POOL_TABLES = ("teams", "invites", "order_reservations", "membership_history")
+UNASSIGNED_POOL = "UNASSIGNED"
 
 
 def _current_version(conn: sqlite3.Connection) -> int:
@@ -133,6 +138,35 @@ def _repair_join_dates_from_activity(conn: sqlite3.Connection) -> None:
         )
 
 
+def _pool_after_merge(pool: str) -> str:
+    """`TU_PRO` / `TU_EDU` -> `TU`; the shop-less `PRO` / `EDU` -> UNASSIGNED."""
+    if pool in ("PRO", "EDU"):
+        return UNASSIGNED_POOL
+    for suffix in ("_PRO", "_EDU"):
+        if pool.endswith(suffix) and len(pool) > len(suffix):
+            return pool[: -len(suffix)]
+    return pool
+
+
+def _merge_plan_pools(conn: sqlite3.Connection) -> None:
+    """Migration 4: one pool per shop instead of one per shop and plan.
+
+    Pro and Edu teams of a shop differ only in seat count, so orders may go to
+    either. A row the merge would make collide with a unique index (the same
+    email live in both of a shop's old pools) keeps its old pool name, which
+    the admin API still maps to the shop.
+    """
+    for table in _POOL_TABLES:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if "pool" not in cols:
+            continue
+        pools = [r[0] for r in conn.execute(f"SELECT DISTINCT pool FROM {table} WHERE pool IS NOT NULL")]
+        for old in pools:
+            new = _pool_after_merge(old)
+            if new != old:
+                conn.execute(f"UPDATE OR IGNORE {table} SET pool = ? WHERE pool = ?", (new, old))
+
+
 def apply_schema(conn: sqlite3.Connection) -> int:
     """Apply every migration newer than the DB's current version.
 
@@ -158,6 +192,14 @@ def apply_schema(conn: sqlite3.Connection) -> int:
         )
         conn.commit()
         current = 3
+    if current < 4:
+        _merge_plan_pools(conn)
+        conn.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)",
+            (4, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        current = 4
     return current
 
 

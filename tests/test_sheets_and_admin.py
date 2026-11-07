@@ -1418,3 +1418,25 @@ def test_teams_list_carries_account_owner(conn, admin_client):
     mine = [t for t in teams if t["account_id"] == res["account_id"]]
     assert len(mine) == 2
     assert all(t["owner_email"] == "boss@example.com" for t in mine)
+
+
+def test_migration_merges_pro_and_edu_pools_per_shop(tmp_path):
+    from app.db.connection import connect
+    from app.db.migrate import _merge_plan_pools, apply_schema
+
+    c = connect(tmp_path / "pools.db")
+    try:
+        apply_schema(c)
+        acc = import_account_session(
+            c, label="pool_acc", raw_cookie="CAZ=caz_p; __cuid=cuid_p", from_sheet=False
+        )["account_id"]
+        for i, pool in enumerate(["TU_PRO", "TU_EDU", "HA_EDU", "PRO", "TU"], start=1):
+            c.execute(
+                "INSERT INTO teams (id, account_id, external_team_id, team_name, pool) VALUES (?, ?, ?, ?, ?)",
+                (i, acc, f"B{i}", f"T{i}", pool),
+            )
+        _merge_plan_pools(c)
+        pools = [r[0] for r in c.execute("SELECT pool FROM teams ORDER BY id")]
+        assert pools == ["TU", "TU", "HA", "UNASSIGNED", "TU"]
+    finally:
+        c.close()
