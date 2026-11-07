@@ -107,6 +107,13 @@ class MemberCustomerUpdateRequest(BaseModel):
     )
 
 
+class MemberJoinedAtUpdateRequest(BaseModel):
+    """POST /v1/teams/{team_id}/members/joined-at body: the real join date an admin checked."""
+
+    email: str
+    joined_at: datetime = Field(description="Ngày tham gia thật (ISO-8601, có múi giờ).")
+
+
 class HistoryDeleteRequest(BaseModel):
     """POST /v1/history/delete body: either explicit ids or everything."""
 

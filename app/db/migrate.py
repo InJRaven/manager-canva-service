@@ -80,6 +80,8 @@ def _ensure_timed_membership_columns(conn: sqlite3.Connection) -> None:
                 ("membership_expires_at", "TEXT"),
                 ("customer_name", "TEXT"),
                 ("last_active_at", "TEXT"),
+                # 1 = joined_at was typed by an admin; roster scans keep it.
+                ("joined_at_manual", "INTEGER NOT NULL DEFAULT 0"),
             ),
         ),
     ):

@@ -80,6 +80,7 @@ def sync_team_members_in_txn(
             membership_expires_at TEXT,
             customer_name TEXT,
             last_active_at TEXT,
+            joined_at_manual INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT,
             PRIMARY KEY (team_id, email)
         )
@@ -137,7 +138,10 @@ def sync_team_members_in_txn(
             rec = existing_map[m_email]
             prev_j_at = rec.get("joined_at") or inv_j_at
             rejoined = False
-            if canva_j_at and prev_j_at:
+            if rec.get("joined_at_manual") and rec.get("joined_at"):
+                # An admin checked and typed the join date; scans never move it.
+                j_at = rec["joined_at"]
+            elif canva_j_at and prev_j_at:
                 if inv_sub_days and inv_row and inv_row["invited_at"] and str(canva_j_at) < str(inv_row["invited_at"]):
                     j_at = prev_j_at
                 else:

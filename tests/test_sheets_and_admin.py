@@ -1440,3 +1440,51 @@ def test_migration_merges_pro_and_edu_pools_per_shop(tmp_path):
         assert pools == ["TU", "TU", "HA", "UNASSIGNED", "TU"]
     finally:
         c.close()
+
+
+def test_admin_sets_real_join_date_and_scans_keep_it(conn, admin_client):
+    from worker.reconcile import sync_team_members_in_txn
+
+    res = import_account_session(
+        conn, label="jd_acc", raw_cookie="CAZ=caz_jd; __cuid=cuid_jd", from_sheet=False
+    )
+    with write_txn(conn) as txn:
+        team_id = txn.execute(
+            "INSERT INTO teams (account_id, external_team_id, team_name, pool, capacity_detected,"
+            " sheet_enabled, ops_paused, health) VALUES (?, 'B_JD', 'JD', 'TU', 50, 1, 0, 'ok')",
+            (res["account_id"],),
+        ).lastrowid
+        sync_team_members_in_txn(
+            txn, team_id, [{"email": "k@example.com", "user_id": "U9", "role": "MEMBER"}],
+            "2026-11-07T00:00:00+00:00",
+        )
+        txn.execute(
+            "UPDATE team_members SET subscription_days = 30, membership_expires_at = ? WHERE team_id = ?",
+            ("2026-12-07T00:00:00+00:00", team_id),
+        )
+
+    resp = admin_client.post(
+        f"/v1/teams/{team_id}/members/joined-at",
+        json={"email": "K@example.com", "joined_at": "2026-10-01T00:00:00+07:00"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["joined_at"] == "2026-09-30T17:00:00+00:00"
+    # The expiry was join + 30 days, so it follows the corrected join date.
+    assert resp.json()["membership_expires_at"] == "2026-10-30T17:00:00+00:00"
+
+    # A later scan carrying a Canva date does not overwrite the admin's date.
+    with write_txn(conn) as txn:
+        sync_team_members_in_txn(
+            txn, team_id,
+            [{"email": "k@example.com", "user_id": "U9", "role": "MEMBER", "joined_at": "2026-11-05T00:00:00+00:00"}],
+            "2026-11-08T00:00:00+00:00",
+        )
+    row = conn.execute("SELECT joined_at, joined_at_manual FROM team_members WHERE team_id = ?", (team_id,)).fetchone()
+    assert row["joined_at"] == "2026-09-30T17:00:00+00:00"
+    assert row["joined_at_manual"] == 1
+
+    future = admin_client.post(
+        f"/v1/teams/{team_id}/members/joined-at",
+        json={"email": "k@example.com", "joined_at": "2099-01-01T00:00:00+00:00"},
+    )
+    assert future.status_code == 400

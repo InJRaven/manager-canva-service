@@ -45,6 +45,7 @@ from app.schemas.api import (
     InviteDetailResponse,
     ManualResolveRequest,
     MemberCustomerUpdateRequest,
+    MemberJoinedAtUpdateRequest,
     MemberExpirationUpdateRequest,
     OpsPauseRequest,
     OrderExtendRequest,
@@ -885,7 +886,13 @@ async def get_team_roster(
     # Roster usually comes from the scan cache, which goes stale as soon as an
     # admin edits a member (expiry, customer name). Overlay the locally-owned
     # fields from team_members so edits show up without a re-scan.
-    local_fields = ("customer_name", "subscription_days", "membership_expires_at")
+    local_fields = (
+        "customer_name",
+        "subscription_days",
+        "membership_expires_at",
+        "joined_at",
+        "joined_at_manual",
+    )
     local = {
         r["email"].strip().lower(): {f: r[f] for f in local_fields}
         for r in conn.execute(
@@ -1427,6 +1434,73 @@ async def update_team_member_customer(
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="member_not_found")
     return {"status": "ok", "team_id": team_id, "email": email_norm, "customer_name": name}
+
+
+@router.post("/teams/{team_id}/members/joined-at", tags=["Teams & Members"])
+async def update_team_member_joined_at(
+    team_id: int,
+    req: MemberJoinedAtUpdateRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Set a member's real join date (checked by an admin). Roster scans keep it.
+
+    An expiry that was computed from the old join date (join + subscription
+    days) moves with it, on the member and on the linked order; an expiry the
+    admin set to a specific date is kept.
+    """
+    email_norm = str(req.email).strip().lower()
+    tm = conn.execute(
+        "SELECT * FROM team_members WHERE team_id = ? AND LOWER(TRIM(email)) = ?",
+        (team_id, email_norm),
+    ).fetchone()
+    if tm is None:
+        raise HTTPException(status_code=404, detail="member_not_found")
+
+    joined_dt = req.joined_at if req.joined_at.tzinfo else req.joined_at.replace(tzinfo=timezone.utc)
+    if joined_dt > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise HTTPException(status_code=400, detail="joined_at_in_future")
+    new_joined = joined_dt.astimezone(timezone.utc).isoformat()
+    old_joined = tm["joined_at"] or tm["first_seen_at"]
+    sub_days = tm["subscription_days"]
+    mem_exp = tm["membership_expires_at"]
+    if sub_days and (not mem_exp or mem_exp == compute_membership_expires_at(old_joined, sub_days)):
+        mem_exp = compute_membership_expires_at(new_joined, sub_days)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with write_txn(conn) as txn:
+        txn.execute(
+            """
+            UPDATE team_members
+               SET joined_at = ?, joined_at_manual = 1, membership_expires_at = ?, updated_at = ?
+             WHERE team_id = ? AND LOWER(TRIM(email)) = ?
+            """,
+            (new_joined, mem_exp, now_iso, team_id, email_norm),
+        )
+        for ir in txn.execute(
+            """
+            SELECT id, order_code FROM invites
+             WHERE (team_id = ? OR team_id IS NULL OR order_code = ?)
+               AND LOWER(TRIM(email)) = ?
+               AND status = 'joined'
+            """,
+            (team_id, tm["order_code"] or "", email_norm),
+        ).fetchall():
+            txn.execute(
+                "UPDATE invites SET joined_at = ?, membership_expires_at = ?, updated_at = ? WHERE id = ?",
+                (new_joined, mem_exp, now_iso, ir["id"]),
+            )
+            txn.execute(
+                "UPDATE order_reservations SET membership_expires_at = ?, updated_at = ? WHERE order_code = ?",
+                (mem_exp, now_iso, ir["order_code"]),
+            )
+
+    return {
+        "status": "ok",
+        "team_id": team_id,
+        "email": email_norm,
+        "joined_at": new_joined,
+        "membership_expires_at": mem_exp,
+    }
 
 
 @router.post("/teams/{team_id}/members/expiration", tags=["Teams & Members"])

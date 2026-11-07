@@ -277,6 +277,7 @@ CREATE TABLE IF NOT EXISTS team_members (
   membership_expires_at TEXT,
   customer_name TEXT,  -- admin-entered label for who this seat belongs to; never sent to Canva
   last_active_at TEXT, -- last Canva activity in this team (brand user report); NOT a join date
+  joined_at_manual INTEGER NOT NULL DEFAULT 0, -- 1 = joined_at typed by an admin; scans keep it
   updated_at TEXT,
   PRIMARY KEY (team_id, email)
 );
