@@ -1400,3 +1400,21 @@ def test_migration_repairs_join_dates_taken_from_activity(tmp_path):
         assert b[1] == "2027-01-01T00:00:00+00:00"  # manually set expiry is kept
     finally:
         c.close()
+
+
+def test_teams_list_carries_account_owner(conn, admin_client):
+    res = import_account_session(
+        conn, label="own_acc", raw_cookie="CAZ=caz_own; __cuid=cuid_own",
+        owner_email="boss@example.com", from_sheet=False,
+    )
+    with write_txn(conn) as txn:
+        for name in ("Fam A", "Fam B"):
+            txn.execute(
+                "INSERT INTO teams (account_id, external_team_id, team_name, pool, capacity_detected,"
+                " sheet_enabled, ops_paused, health) VALUES (?, ?, ?, 'canva_default', 50, 1, 0, 'ok')",
+                (res["account_id"], f"B_{name[-1]}", name),
+            )
+    teams = admin_client.get("/v1/teams", params={"include_inactive": True}).json()["teams"]
+    mine = [t for t in teams if t["account_id"] == res["account_id"]]
+    assert len(mine) == 2
+    assert all(t["owner_email"] == "boss@example.com" for t in mine)

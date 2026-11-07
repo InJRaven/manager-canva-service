@@ -657,6 +657,11 @@ async def get_teams(
 ) -> dict:
     query = "SELECT * FROM teams WHERE 1 = 1"
     params: list[object] = []
+    # Owner of each team's Canva account, so one account's teams can be grouped.
+    owners = {
+        int(a["id"]): a
+        for a in conn.execute("SELECT id, label, owner_email, owner_name FROM accounts").fetchall()
+    }
     if not include_inactive:
         query += " AND sheet_enabled = 1 AND ops_paused = 0 AND health = 'ok'"
     if pool:
@@ -678,9 +683,13 @@ async def get_teams(
                 except Exception:
                     roster = {"members": [], "pending": [], "synced_at": None}
 
+        acc = owners.get(int(r["account_id"])) if r["account_id"] is not None else None
         item = {
             "id": r["id"],
             "account_id": r["account_id"],
+            "account_label": acc["label"] if acc else None,
+            "owner_email": acc["owner_email"] if acc else None,
+            "owner_name": acc["owner_name"] if acc else None,
             "external_team_id": r["external_team_id"],
             "team_name": r["team_name"],
             "plan_name": r["plan_name"],
