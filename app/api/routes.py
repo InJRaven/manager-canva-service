@@ -1138,7 +1138,8 @@ async def invite_member_to_team(
     from worker.runner import run_worker_tick
 
     email_clean = email.strip().lower()
-    now_dt = datetime.now()
+    # The order code carries the shop's (Vietnam) date; the container clock is UTC.
+    now_dt = datetime.now(timezone(timedelta(hours=7)))
     if not order_code.strip():
         order_code = f"DH_{now_dt.strftime('%Y%m%d')}_{random.randint(1000, 9999)}"
     else:

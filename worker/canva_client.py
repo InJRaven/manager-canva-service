@@ -13,6 +13,7 @@ Test path (`FakeCanvaClient`):
 
 from __future__ import annotations
 
+import logging
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,8 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 import invite_lib  # noqa: E402
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -115,6 +118,13 @@ class HttpCanvaClient:
             tok = inv_list[0].get("F") if inv_list and isinstance(inv_list[0], dict) else None
             return InviteResult(accepted=True, status_code=status, invite_token=tok)
         err = body.get("error") if isinstance(body, dict) else f"http_{status}"
+        if err == "assess_rejected" and isinstance(body, dict):
+            # Keep Canva's answer to the risk check: HTTP status and verdict.
+            resp = body.get("assess_response")
+            verdict = resp.get("A") if isinstance(resp, dict) else None
+            err = f"assess_rejected:http_{body.get('assess_status')}:verdict_{verdict}"
+            _log.warning("canva assess rejected brand=%s status=%s response=%s",
+                         brand, body.get("assess_status"), str(resp)[:300])
         return InviteResult(accepted=False, status_code=status, error=str(err))
 
     def delete_invite(self, brand: str, email: str, cookies: dict[str, str]) -> bool:
