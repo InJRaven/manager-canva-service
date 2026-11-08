@@ -827,6 +827,11 @@ def assess_headless(
     return r.status_code, parsed, assess_id, use_init_ts
 
 
+# Verdict of `requestriskscoring/assess`: "B" lets the invite through (with an
+# id in "F"); "C" refuses it "for security reasons" with a message in "H".
+ASSESS_BLOCKED = "C"
+
+
 def create_headless(brand, email, cookies, *, role="C", i_token=None, i_token_url=None):
     """Run the complete 2-step invite flow (`assess` -> `create`) in Python."""
     cid = cookies.get("__cuid")
@@ -867,6 +872,10 @@ def create_headless(brand, email, cookies, *, role="C", i_token=None, i_token_ur
             f_token=f_shared,
         )
         if last_a_status == 200 and assess_id:
+            break
+        if isinstance(last_a_body, dict) and last_a_body.get("A") == ASSESS_BLOCKED:
+            # Canva refused for security reasons (network / browser reputation).
+            # Asking again at once only adds to the bad reputation.
             break
 
     if last_a_status != 200 or not assess_id:

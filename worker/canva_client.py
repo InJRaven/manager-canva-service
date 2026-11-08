@@ -46,6 +46,8 @@ class InviteResult:
     status_code: int
     invite_token: str | None = None
     error: str | None = None
+    # False when trying again cannot help and would only add to Canva's suspicion.
+    retryable: bool = True
 
 
 class CanvaClientProtocol(Protocol):
@@ -122,9 +124,17 @@ class HttpCanvaClient:
             # Keep Canva's answer to the risk check: HTTP status and verdict.
             resp = body.get("assess_response")
             verdict = resp.get("A") if isinstance(resp, dict) else None
-            err = f"assess_rejected:http_{body.get('assess_status')}:verdict_{verdict}"
             _log.warning("canva assess rejected brand=%s status=%s response=%s",
                          brand, body.get("assess_status"), str(resp)[:300])
+            if verdict == invite_lib.ASSESS_BLOCKED:
+                msg = str(resp.get("H") or "").strip()[:200]
+                return InviteResult(
+                    accepted=False,
+                    status_code=status,
+                    error=f"canva_security_block: {msg}" if msg else "canva_security_block",
+                    retryable=False,
+                )
+            err = f"assess_rejected:http_{body.get('assess_status')}:verdict_{verdict}"
         return InviteResult(accepted=False, status_code=status, error=str(err))
 
     def delete_invite(self, brand: str, email: str, cookies: dict[str, str]) -> bool:
@@ -197,7 +207,12 @@ class FakeCanvaClient:
         if self.fail_next_create:
             err = self.fail_next_create
             self.fail_next_create = None
-            return InviteResult(accepted=False, status_code=500, error=err)
+            return InviteResult(
+                accepted=False,
+                status_code=500,
+                error=err,
+                retryable=not err.startswith("canva_security_block"),
+            )
 
         snap = self.ensure_team(brand)
         if norm not in snap.pending and norm not in snap.members:

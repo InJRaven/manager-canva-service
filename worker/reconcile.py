@@ -719,7 +719,7 @@ def process_queued_invites(
             )
         else:
             new_attempts = inv["worker_attempts"] + 1
-            exhausted = new_attempts >= max_worker_attempts
+            exhausted = new_attempts >= max_worker_attempts or not create_res.retryable
             new_status = "failed" if exhausted else "queued"
             fail_reason = FailureReason.WORKER_ERROR.value if exhausted else None
             with write_txn(conn) as txn:

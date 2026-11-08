@@ -420,3 +420,28 @@ def test_worker_invites_with_the_role_chosen_for_the_order(conn, fake_canva):
     process_queued_invites(conn, fake_canva)
     roles = {email: role for _brand, email, role in fake_canva.create_calls}
     assert roles == {"designer@example.com": "C", "member@example.com": "B"}
+
+
+def test_canva_security_block_fails_at_once_without_retries(conn, fake_canva):
+    """Canva's "can't send your invitations for security reasons" is not retried:
+    asking again only adds to the bad reputation."""
+    _seed_team(conn)
+    admit(conn, order_code="ORD-B", email="blocked@example.com", attempt=1, pool=POOL)
+    fake_canva.fail_next_create = "canva_security_block: We can't send your invitations"
+
+    res = process_queued_invites(conn, fake_canva)
+    assert res == [{"order_code": "ORD-B", "outcome": "failed"}]
+    inv = conn.execute("SELECT * FROM invites WHERE order_code = 'ORD-B'").fetchone()
+    assert inv["status"] == "failed"
+    assert inv["worker_attempts"] == 1
+    assert inv["last_error"].startswith("canva_security_block")
+    assert len(fake_canva.create_calls) == 1
+
+
+def test_other_invite_errors_are_still_retried(conn, fake_canva):
+    _seed_team(conn)
+    admit(conn, order_code="ORD-R", email="retry@example.com", attempt=1, pool=POOL)
+    fake_canva.fail_next_create = "http_500"
+
+    res = process_queued_invites(conn, fake_canva)
+    assert res == [{"order_code": "ORD-R", "outcome": "retry_queued"}]
